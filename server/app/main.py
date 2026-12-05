@@ -279,7 +279,7 @@ async def health(request: Request):
         "ok": True,
         "app": "TorrCatalog",
         "version": APP_VERSION,
-        "features": {"torrent_file_pagination": True, "torrent_posters": True, "torrent_file_metadata": True},
+        "features": {"torrent_file_pagination": True, "torrent_posters": True, "torrent_file_metadata": True, "torrent_batch_add": True},
         "torrserver": torrserver,
     }
 
