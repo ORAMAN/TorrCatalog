@@ -3,7 +3,7 @@
   "use strict";
 
   var DEFAULT_API = "http://192.168.1.180:8091";
-  var APP_VERSION = "0.2.0";
+  var APP_VERSION = "0.2.1";
   var app = document.getElementById("app");
   var modalRoot = document.getElementById("modal-root");
   var apiBase = readSetting("torrcatalog_api") || DEFAULT_API;
@@ -49,12 +49,17 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(options.body);
     }
-    return fetch(apiBase.replace(/\/$/, "") + path, options).then(function (response) {
+    var method = String(options.method || "GET").toUpperCase();
+    var requestUrl = apiBase.replace(/\/$/, "") + path;
+    return fetch(requestUrl, options).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
           var message = text;
           try { message = JSON.parse(text).detail || text; } catch (e) {}
-          throw new Error(message || ("HTTP " + response.status));
+          var error = new Error("HTTP " + response.status + " · " + method + " " + path + " · " +
+            (message || response.statusText || "Ошибка API"));
+          error.isApiResponseError = true;
+          throw error;
         });
       }
       if (response.status === 204) { return null; }
@@ -62,6 +67,10 @@
         if (!text) { return null; }
         try { return JSON.parse(text); } catch (e) { return text; }
       });
+    }).catch(function (error) {
+      if (error && error.isApiResponseError) { throw error; }
+      throw new Error(method + " " + path + " · " +
+        (error && error.message ? error.message : "сетевая ошибка или блокировка запроса"));
     });
   }
 
@@ -1171,10 +1180,27 @@
       openCollection(collectionId);
     }).catch(function (error) {
       pickerSaving = false;
-      notify("Не удалось добавить видео: " + (error.message || String(error)));
-      if (pickerMode === "files" && pickerCurrentTorrent) { renderFilePicker(); }
-      else { renderTorrentPicker(); }
+      renderBatchAddError(error && error.message ? error.message : String(error));
     });
+  }
+
+  function renderBatchAddError(message) {
+    var selected = pickerSelectionCount();
+    pickerFrame(pickerHeader("Выбор сохранён · " + selected + " видео ожидают добавления", pickerMode === "files") +
+      '<div class="picker-error">' +
+        '<div class="picker-empty-title">Не удалось добавить выбранные видео</div>' +
+        '<div class="picker-error-detail">' + esc(message) + '</div>' +
+        '<div class="picker-error-actions">' +
+          '<button class="secondary-button focusable" data-action="review-selection">Вернуться к выбору</button>' +
+          '<button class="primary-button focusable" data-action="retry-batch-add">Повторить добавление</button>' +
+        '</div>' +
+      '</div>');
+    pickerFocus('[data-action="retry-batch-add"]');
+  }
+
+  function reviewPickerSelection() {
+    if (pickerMode === "files" && pickerCurrentTorrent) { renderFilePicker(); }
+    else { renderTorrentPicker(); }
   }
 
   function backToTorrentPicker() {
@@ -1216,6 +1242,8 @@
     else if (action === "select-all-files") { selectAllTorrentFiles(); }
     else if (action === "clear-torrent-selection") { clearTorrentFilesSelection(); }
     else if (action === "add-selected") { addSelectedMedia(); }
+    else if (action === "retry-batch-add") { addSelectedMedia(); }
+    else if (action === "review-selection") { reviewPickerSelection(); }
     else if (action === "back-to-torrents") { backToTorrentPicker(); }
     else if (action === "retry-files" && pickerCurrentTorrent) { fetchTorrentFiles(pickerCurrentTorrent.hash); }
     else if (action === "torrent-page-prev" && pickerTorrentPage > 0) { pickerTorrentPage--; renderTorrentPicker(); }
