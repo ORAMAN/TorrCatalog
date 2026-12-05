@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.1.2"
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 DB_PATH = DATA_DIR / "torrcatalog.sqlite3"
 TORRSERVER_URL = os.getenv("TORRSERVER_URL", "http://127.0.0.1:8090").rstrip("/")
@@ -232,7 +232,7 @@ async def health(request: Request):
         "ok": True,
         "app": "TorrCatalog",
         "version": APP_VERSION,
-        "features": {"torrent_file_pagination": True},
+        "features": {"torrent_file_pagination": True, "torrent_posters": True},
         "torrserver": torrserver,
     }
 
