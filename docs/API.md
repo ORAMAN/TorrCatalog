@@ -41,4 +41,4 @@ GET /api/media/{hash}/{file_index}
 
 ## Важные гарантии
 
-TorrCatalog использует только операции чтения TorrServer для каталога и поток /play. Операции add, set, rem, drop, wipe и /viewed не вызываются. Удаление из TorrCatalog не затрагивает исходные раздачи.
+TorrCatalog не вызывает управляющие действия TorrServer POST /torrents с action=add, set, rem, drop, wipe и не вызывает /viewed. Для раздачи, сохранённой в базе TorrServer, но ещё не загруженной в память, GET /stream?link={hash}&stat может активировать её сессию на время получения метаданных. Эта операция не удаляет и не изменяет сохранённую запись TorrServer. Удаление элемента из TorrCatalog не затрагивает исходную раздачу.
