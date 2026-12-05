@@ -185,6 +185,81 @@ def test_torrent_files_endpoint_returns_only_one_page(tmp_path, monkeypatch):
     }
 
 
+def test_torrent_files_endpoint_resolves_file_metadata_when_torrent_is_not_loaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "torrent-resolve.sqlite3")
+
+    torrent_hash = "d" * 40
+
+    async def fake_ts_get(request, requested_hash):
+        assert requested_hash == torrent_hash
+        # TorrServer action=get can return a saved status without file metadata.
+        return {"hash": torrent_hash, "title": "Saved torrent", "file_stats": []}
+
+    class FakeResponse:
+        def json(self):
+            return {
+                "hash": torrent_hash,
+                "title": "Resolved torrent",
+                "file_stats": [
+                    {"id": 1, "path": "Film/Film.mkv", "length": 1234},
+                ],
+            }
+
+    async def fake_ts_request(request, method, path, **kwargs):
+        assert method == "GET"
+        assert path == "/stream"
+        assert kwargs["params"] == {"link": torrent_hash, "stat": ""}
+        return FakeResponse()
+
+    monkeypatch.setattr(main, "ts_get", fake_ts_get)
+    monkeypatch.setattr(main, "ts_request", fake_ts_request)
+
+    with TestClient(main.app) as client:
+        response = client.get(f"/api/torrents/{torrent_hash}/files")
+
+    assert response.status_code == 200
+    assert response.json()["files"] == [
+        {"id": 1, "path": "Film/Film.mkv", "length": 1234}
+    ]
+
+
+def test_add_item_resolves_file_metadata_when_torrent_is_not_loaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "item-resolve.sqlite3")
+
+    torrent_hash = "e" * 40
+
+    async def fake_ts_get(request, requested_hash):
+        return {"hash": torrent_hash, "title": "Saved torrent", "file_stats": []}
+
+    class FakeResponse:
+        def json(self):
+            return {
+                "hash": torrent_hash,
+                "title": "Resolved torrent",
+                "file_stats": [
+                    {"id": 1, "path": "Film/Film.mkv", "length": 1234},
+                ],
+            }
+
+    async def fake_ts_request(request, method, path, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(main, "ts_get", fake_ts_get)
+    monkeypatch.setattr(main, "ts_request", fake_ts_request)
+
+    with TestClient(main.app) as client:
+        collection = client.post("/api/collections", json={"title": "Films"}).json()
+        response = client.post(
+            f"/api/collections/{collection['id']}/items",
+            json={"torrent_hash": torrent_hash, "file_index": 1},
+        )
+
+    assert response.status_code == 201
+    assert response.json()["file_path"] == "Film/Film.mkv"
+
+
 def test_torrent_files_endpoint_rejects_negative_offset(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATA_DIR", tmp_path)
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "torrent-files-invalid.sqlite3")
