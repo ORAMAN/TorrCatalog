@@ -30,9 +30,19 @@ TorrCatalog — локальный каталог коллекций фильм�
 
 Каталог создаёт собственную базу в каталоге данных контейнера. Данные TorrServer не монтируются и не изменяются.
 
+## Автоматическая сборка WGT через GitHub Actions
+
+Workflow **Build Samsung Tizen WGT** автоматически проверяет JavaScript и config.xml, упаковывает файлы приложения в TorrCatalog-x.y.z.wgt и сохраняет SHA-256.
+
+- При каждом push в main пакет появляется в разделе **Actions → Artifacts** (хранится 30 дней).
+- При push Git-тега вида **v0.1.0** workflow создаёт GitHub Release и прикладывает WGT с контрольной суммой. Версия тега должна совпадать с version в tizen/config.xml.
+- Для первой публикации без локального Git можно открыть **Actions → Build Samsung Tizen WGT → Run workflow**, выбрать **publish_release=true** и запустить сборку. Release будет создан для версии из tizen/config.xml.
+
+CI формирует WGT без персонального сертификата Samsung. Это намеренно: **Apps2Samsung подписывает WGT сертификатом выбранного телевизора непосредственно перед установкой**. Поэтому Samsung-сертификаты и пароли не хранятся в GitHub Secrets и не попадают в публичный Release.
+
 ## Установка на телевизор
 
-См. tizen/README.md. Для UE55NU8500 используйте Samsung TV Extension для Tizen 4.0 (2018), подпишите пакет собственным сертификатом в Tizen Studio и установите WGT в режиме Developer Mode.
+См. tizen/README.md. Для UE55NU8500 используйте Samsung TV Extension для Tizen 4.0 (2018), подпишите пакет собственным сертификатом в Tizen Studio и установите WGT в режиме Developer Mode. Либо скачайте готовый WGT из GitHub Releases и установите его через Apps2Samsung — этот способ выполняет подпись на этапе установки.
 
 В приложении откройте Настройки и укажите адрес каталога, например http://192.168.1.180:8091. Адрес зависит от выбранного порта и IP TrueNAS.
 
