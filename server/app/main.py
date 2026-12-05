@@ -1,0 +1,477 @@
+import hmac
+import os
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
+
+
+APP_VERSION = "0.1.0"
+DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
+DB_PATH = DATA_DIR / "torrcatalog.sqlite3"
+TORRSERVER_URL = os.getenv("TORRSERVER_URL", "http://127.0.0.1:8090").rstrip("/")
+TORRSERVER_USERNAME = os.getenv("TORRSERVER_USERNAME", "")
+TORRSERVER_PASSWORD = os.getenv("TORRSERVER_PASSWORD", "")
+CATALOG_API_KEY = os.getenv("CATALOG_API_KEY", "")
+
+app = FastAPI(title="TorrCatalog API", version=APP_VERSION)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def connect_db() -> sqlite3.Connection:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db() -> None:
+    with closing(connect_db()) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS collections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                poster_url TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL DEFAULT 'collection',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                torrent_hash TEXT NOT NULL,
+                file_index INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                file_path TEXT NOT NULL DEFAULT '',
+                poster_url TEXT NOT NULL DEFAULT '',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                UNIQUE(collection_id, torrent_hash, file_index)
+            );
+
+            CREATE TABLE IF NOT EXISTS playback (
+                item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+                position_seconds REAL NOT NULL DEFAULT 0,
+                duration_seconds REAL NOT NULL DEFAULT 0,
+                watched INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_items_collection
+                ON items(collection_id, sort_order, id);
+            """
+        )
+        conn.commit()
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    init_db()
+    app.state.http = httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0, connect=8.0),
+        follow_redirects=True,
+    )
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    client = getattr(app.state, "http", None)
+    if client is not None:
+        await client.aclose()
+
+
+@app.middleware("http")
+async def api_key_guard(request: Request, call_next):
+    if CATALOG_API_KEY and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        supplied = request.headers.get("x-api-key") or request.query_params.get("api_key", "")
+        if not hmac.compare_digest(supplied, CATALOG_API_KEY):
+            return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
+    return await call_next(request)
+
+
+def torrserver_auth():
+    if TORRSERVER_USERNAME:
+        return (TORRSERVER_USERNAME, TORRSERVER_PASSWORD)
+    return None
+
+
+async def ts_request(request: Request, method: str, path: str, **kwargs) -> httpx.Response:
+    url = TORRSERVER_URL + path
+    try:
+        response = await request.app.state.http.request(
+            method, url, auth=torrserver_auth(), **kwargs
+        )
+        response.raise_for_status()
+        return response
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        detail = exc.response.text[:500] or "TorrServer returned an error"
+        raise HTTPException(status_code=502, detail=f"TorrServer HTTP {status}: {detail}")
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail=f"Cannot connect to TorrServer: {exc}")
+
+
+async def ts_list(request: Request) -> list[dict[str, Any]]:
+    response = await ts_request(
+        request, "POST", "/torrents", json={"action": "list"}
+    )
+    data = response.json()
+    if not isinstance(data, list):
+        raise HTTPException(status_code=502, detail="Unexpected TorrServer torrent list")
+    return data
+
+
+async def ts_get(request: Request, torrent_hash: str) -> dict[str, Any]:
+    response = await ts_request(
+        request, "POST", "/torrents",
+        json={"action": "get", "hash": torrent_hash},
+    )
+    data = response.json()
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=404, detail="Torrent not found in TorrServer")
+    return data
+
+
+class CollectionCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    poster_url: str = Field(default="", max_length=2000)
+    kind: str = Field(default="collection", pattern="^(collection|movie|series)$")
+
+
+class CollectionUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    poster_url: str | None = Field(default=None, max_length=2000)
+    kind: str | None = Field(default=None, pattern="^(collection|movie|series)$")
+    sort_order: int | None = None
+
+
+class ItemCreate(BaseModel):
+    torrent_hash: str = Field(min_length=32, max_length=64, pattern="^[a-fA-F0-9]{32,64}$")
+    file_index: int = Field(ge=1)
+    title: str | None = Field(default=None, max_length=300)
+    poster_url: str = Field(default="", max_length=2000)
+
+
+class ItemUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    poster_url: str | None = Field(default=None, max_length=2000)
+    sort_order: int | None = None
+
+
+class ProgressUpdate(BaseModel):
+    position_seconds: float = Field(ge=0)
+    duration_seconds: float = Field(default=0, ge=0)
+    watched: bool = False
+
+
+def row_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return dict(row)
+
+
+def fetch_collection(conn: sqlite3.Connection, collection_id: int) -> dict[str, Any] | None:
+    collection = conn.execute(
+        "SELECT * FROM collections WHERE id = ?", (collection_id,)
+    ).fetchone()
+    if collection is None:
+        return None
+
+    result = row_dict(collection)
+    rows = conn.execute(
+        """
+        SELECT i.*,
+               COALESCE(p.position_seconds, 0) AS position_seconds,
+               COALESCE(p.duration_seconds, 0) AS duration_seconds,
+               COALESCE(p.watched, 0) AS watched
+        FROM items i
+        LEFT JOIN playback p ON p.item_id = i.id
+        WHERE i.collection_id = ?
+        ORDER BY i.sort_order, i.id
+        """,
+        (collection_id,),
+    ).fetchall()
+    result["items"] = []
+    for row in rows:
+        item = row_dict(row)
+        item["watched"] = bool(item["watched"])
+        item["stream_path"] = f"/api/media/{item['torrent_hash']}/{item['file_index']}"
+        result["items"].append(item)
+    result["item_count"] = len(result["items"])
+    return result
+
+
+@app.get("/api/health")
+async def health(request: Request):
+    try:
+        echo = await ts_request(request, "GET", "/echo")
+        torrserver = {"connected": True, "version": echo.text.strip()}
+    except HTTPException as exc:
+        torrserver = {"connected": False, "error": exc.detail}
+    return {
+        "ok": True,
+        "app": "TorrCatalog",
+        "version": APP_VERSION,
+        "torrserver": torrserver,
+    }
+
+
+@app.get("/api/settings")
+async def settings():
+    return {
+        "torrserver_url": TORRSERVER_URL,
+        "torrserver_auth_enabled": bool(TORRSERVER_USERNAME),
+        "api_key_required": bool(CATALOG_API_KEY),
+        "stream_mode": "range-proxy",
+    }
+
+
+@app.get("/api/torrents")
+async def list_torrents(request: Request):
+    return await ts_list(request)
+
+
+@app.get("/api/torrents/{torrent_hash}")
+async def get_torrent(request: Request, torrent_hash: str):
+    return await ts_get(request, torrent_hash)
+
+
+@app.get("/api/collections")
+def list_collections():
+    with closing(connect_db()) as conn:
+        ids = conn.execute(
+            "SELECT id FROM collections ORDER BY sort_order, title COLLATE NOCASE"
+        ).fetchall()
+        return [fetch_collection(conn, row["id"]) for row in ids]
+
+
+@app.post("/api/collections", status_code=201)
+def create_collection(payload: CollectionCreate):
+    now = utc_now()
+    with closing(connect_db()) as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO collections (title, description, poster_url, kind, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (payload.title.strip(), payload.description, payload.poster_url, payload.kind, now, now),
+        )
+        conn.commit()
+        result = fetch_collection(conn, cursor.lastrowid)
+    return result
+
+
+@app.get("/api/collections/{collection_id}")
+def get_collection(collection_id: int):
+    with closing(connect_db()) as conn:
+        result = fetch_collection(conn, collection_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    return result
+
+
+@app.patch("/api/collections/{collection_id}")
+def update_collection(collection_id: int, payload: CollectionUpdate):
+    updates = payload.dict(exclude_unset=True)
+    if not updates:
+        return get_collection(collection_id)
+    allowed = {"title", "description", "poster_url", "kind", "sort_order"}
+    if any(key not in allowed for key in updates):
+        raise HTTPException(status_code=400, detail="Invalid collection field")
+    updates["updated_at"] = utc_now()
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    values = list(updates.values()) + [collection_id]
+    with closing(connect_db()) as conn:
+        cursor = conn.execute(f"UPDATE collections SET {assignments} WHERE id = ?", values)
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Collection not found")
+        result = fetch_collection(conn, collection_id)
+    return result
+
+
+@app.delete("/api/collections/{collection_id}")
+def delete_collection(collection_id: int):
+    with closing(connect_db()) as conn:
+        cursor = conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+        conn.commit()
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    return {"deleted": True}
+
+
+@app.post("/api/collections/{collection_id}/items", status_code=201)
+async def add_item(collection_id: int, payload: ItemCreate, request: Request):
+    # Verify the local collection first.
+    with closing(connect_db()) as conn:
+        exists = conn.execute(
+            "SELECT id FROM collections WHERE id = ?", (collection_id,)
+        ).fetchone()
+    if exists is None:
+        raise HTTPException(status_code=404, detail="Collection not found")
+
+    torrent = await ts_get(request, payload.torrent_hash)
+    files = torrent.get("file_stats") or []
+    selected = next(
+        (f for f in files if int(f.get("id", -1)) == payload.file_index),
+        None,
+    )
+    if selected is None:
+        raise HTTPException(
+            status_code=400,
+            detail="File index not found. TorrServer file indexes start at 1; refresh the torrent list.",
+        )
+
+    file_path = str(selected.get("path") or "")
+    default_title = Path(file_path).name if file_path else str(torrent.get("title") or torrent.get("name") or "Video")
+    title = (payload.title or default_title).strip()
+    now = utc_now()
+
+    with closing(connect_db()) as conn:
+        try:
+            cursor = conn.execute(
+                """
+                INSERT INTO items
+                    (collection_id, torrent_hash, file_index, title, file_path, poster_url, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    collection_id, payload.torrent_hash.lower(), payload.file_index,
+                    title, file_path, payload.poster_url, now,
+                ),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="This file is already in the collection")
+        result = fetch_collection(conn, collection_id)
+        item = next(x for x in result["items"] if x["id"] == cursor.lastrowid)
+    return item
+
+
+@app.patch("/api/items/{item_id}")
+def update_item(item_id: int, payload: ItemUpdate):
+    updates = payload.dict(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    allowed = {"title", "poster_url", "sort_order"}
+    if any(key not in allowed for key in updates):
+        raise HTTPException(status_code=400, detail="Invalid item field")
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    values = list(updates.values()) + [item_id]
+    with closing(connect_db()) as conn:
+        cursor = conn.execute(f"UPDATE items SET {assignments} WHERE id = ?", values)
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Item not found")
+        row = conn.execute("SELECT collection_id FROM items WHERE id = ?", (item_id,)).fetchone()
+        collection = fetch_collection(conn, row["collection_id"])
+    return next(x for x in collection["items"] if x["id"] == item_id)
+
+
+@app.delete("/api/items/{item_id}")
+def delete_item(item_id: int):
+    with closing(connect_db()) as conn:
+        cursor = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        conn.commit()
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return {"deleted": True}
+
+
+@app.put("/api/items/{item_id}/progress")
+def save_progress(item_id: int, payload: ProgressUpdate):
+    now = utc_now()
+    with closing(connect_db()) as conn:
+        exists = conn.execute("SELECT id FROM items WHERE id = ?", (item_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Item not found")
+        conn.execute(
+            """
+            INSERT INTO playback (item_id, position_seconds, duration_seconds, watched, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(item_id) DO UPDATE SET
+                position_seconds = excluded.position_seconds,
+                duration_seconds = excluded.duration_seconds,
+                watched = excluded.watched,
+                updated_at = excluded.updated_at
+            """,
+            (
+                item_id, payload.position_seconds, payload.duration_seconds,
+                int(payload.watched), now,
+            ),
+        )
+        conn.commit()
+    return {"saved": True}
+
+
+@app.get("/api/media/{torrent_hash}/{file_index}")
+async def media_proxy(torrent_hash: str, file_index: int, request: Request):
+    if file_index < 1:
+        raise HTTPException(status_code=400, detail="File index must be 1 or greater")
+
+    # The proxy only serves media that the user explicitly placed in a collection.
+    with closing(connect_db()) as conn:
+        exists = conn.execute(
+            "SELECT id FROM items WHERE torrent_hash = ? AND file_index = ? LIMIT 1",
+            (torrent_hash.lower(), file_index),
+        ).fetchone()
+    if exists is None:
+        raise HTTPException(status_code=404, detail="Media item is not in the catalog")
+
+    url = f"{TORRSERVER_URL}/play/{quote(torrent_hash, safe='')}/{file_index}"
+    forwarded = {}
+    for name in ("range", "if-range", "if-modified-since", "if-none-match", "user-agent"):
+        value = request.headers.get(name)
+        if value:
+            forwarded[name] = value
+
+    try:
+        outbound = request.app.state.http.build_request("GET", url, headers=forwarded, auth=torrserver_auth())
+        upstream = await request.app.state.http.send(outbound, stream=True)
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail=f"Cannot open TorrServer stream: {exc}")
+
+    if upstream.status_code >= 400:
+        body = (await upstream.aread()).decode("utf-8", errors="replace")[:500]
+        await upstream.aclose()
+        raise HTTPException(status_code=502, detail=f"TorrServer stream error {upstream.status_code}: {body}")
+
+    response_headers = {}
+    for name in (
+        "content-type", "content-length", "content-range", "accept-ranges",
+        "last-modified", "etag", "cache-control",
+    ):
+        value = upstream.headers.get(name)
+        if value:
+            response_headers[name] = value
+
+    return StreamingResponse(
+        upstream.aiter_bytes(),
+        status_code=upstream.status_code,
+        headers=response_headers,
+        background=BackgroundTask(upstream.aclose),
+    )

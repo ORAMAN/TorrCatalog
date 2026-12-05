@@ -1,0 +1,23 @@
+services:
+  torrcatalog:
+    build:
+      context: ./server
+    container_name: torrcatalog
+    restart: unless-stopped
+    environment:
+      TORRSERVER_URL: ${TORRSERVER_URL:-http://192.168.1.180:8090}
+      TORRSERVER_USERNAME: ${TORRSERVER_USERNAME:-}
+      TORRSERVER_PASSWORD: ${TORRSERVER_PASSWORD:-}
+      CATALOG_API_KEY: ${CATALOG_API_KEY:-}
+      DATA_DIR: /data
+      TZ: ${TZ:-Europe/Samara}
+    ports:
+      - "${CATALOG_PORT:-8091}:8000"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
