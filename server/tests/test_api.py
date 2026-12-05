@@ -110,3 +110,36 @@ def test_api_key_protects_catalog_routes(tmp_path, monkeypatch):
             headers={"X-API-Key": "test-secret"},
         )
         assert allowed.status_code == 200
+
+
+def test_torrserver_list_is_slimmed_for_tv_picker(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "torrents.sqlite3")
+
+    async def fake_ts_list(request):
+        return [
+            {
+                "hash": "a" * 40,
+                "title": "The Matrix",
+                "name": "matrix.torrent",
+                "stat": 3,
+                "stat_string": "Preload",
+                "large_internal_metadata": "x" * 10000,
+            },
+            {"title": "Entry without hash"},
+            None,
+        ]
+
+    monkeypatch.setattr(main, "ts_list", fake_ts_list)
+
+    with TestClient(main.app) as client:
+        response = client.get("/api/torrents")
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "hash": "a" * 40,
+            "title": "The Matrix",
+            "name": "matrix.torrent",
+        }
+    ]
