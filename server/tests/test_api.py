@@ -46,3 +46,67 @@ def test_api_health_does_not_require_torrserver(tmp_path, monkeypatch):
         response = client.get("/api/health")
         assert response.status_code == 200
         assert response.json()["app"] == "TorrCatalog"
+
+
+def test_add_existing_torrent_file_and_save_progress(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "items.sqlite3")
+
+    async def fake_ts_get(request, torrent_hash):
+        return {
+            "hash": torrent_hash,
+            "file_stats": [
+                {"id": 1, "path": "Matrix/Matrix.mkv", "length": 1024},
+                {"id": 2, "path": "Matrix/sample.txt", "length": 20},
+            ],
+        }
+
+    monkeypatch.setattr(main, "ts_get", fake_ts_get)
+
+    with TestClient(main.app) as client:
+        collection = client.post("/api/collections", json={"title": "Матрица"}).json()
+        torrent_hash = "a" * 40
+
+        added = client.post(
+            f"/api/collections/{collection['id']}/items",
+            json={"torrent_hash": torrent_hash, "file_index": 1},
+        )
+        assert added.status_code == 201
+        item = added.json()
+        assert item["title"] == "Matrix.mkv"
+        assert item["file_index"] == 1
+        assert item["stream_path"] == f"/api/media/{torrent_hash}/1"
+
+        progress = client.put(
+            f"/api/items/{item['id']}/progress",
+            json={
+                "position_seconds": 125,
+                "duration_seconds": 7200,
+                "watched": False,
+            },
+        )
+        assert progress.status_code == 200
+
+        refreshed = client.get(f"/api/collections/{collection['id']}").json()
+        assert refreshed["items"][0]["position_seconds"] == 125
+        assert refreshed["items"][0]["duration_seconds"] == 7200
+
+        removed = client.delete(f"/api/items/{item['id']}")
+        assert removed.status_code == 200
+        # Removing a catalog entry removes only the local association.
+
+
+def test_api_key_protects_catalog_routes(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "auth.sqlite3")
+    monkeypatch.setattr(main, "CATALOG_API_KEY", "test-secret")
+
+    with TestClient(main.app) as client:
+        denied = client.get("/api/collections")
+        assert denied.status_code == 401
+
+        allowed = client.get(
+            "/api/collections",
+            headers={"X-API-Key": "test-secret"},
+        )
+        assert allowed.status_code == 200
