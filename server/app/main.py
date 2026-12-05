@@ -334,7 +334,7 @@ async def list_torrent_files(
 ):
     if offset < 0:
         raise HTTPException(status_code=400, detail="offset must be zero or greater")
-    limit = max(1, min(limit, 100))
+    limit = max(1, min(limit, 500))
 
     torrent = await ts_get_with_files(request, torrent_hash)
     raw_files = torrent_file_stats(torrent)
