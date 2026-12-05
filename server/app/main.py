@@ -10,12 +10,12 @@ from urllib.parse import quote
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 
-APP_VERSION = "0.1.5"
+APP_VERSION = "0.1.6"
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 DB_PATH = DATA_DIR / "torrcatalog.sqlite3"
 TORRSERVER_URL = os.getenv("TORRSERVER_URL", "http://127.0.0.1:8090").rstrip("/")
@@ -279,7 +279,7 @@ async def health(request: Request):
         "ok": True,
         "app": "TorrCatalog",
         "version": APP_VERSION,
-        "features": {"torrent_file_pagination": True, "torrent_posters": True, "torrent_file_metadata": True, "torrent_batch_add": True, "torrent_playback_proxy": True},
+        "features": {"torrent_file_pagination": True, "torrent_posters": True, "torrent_file_metadata": True, "torrent_batch_add": True, "torrent_playback_proxy": True, "torrent_media_head": True},
         "torrserver": torrserver,
     }
 
@@ -642,7 +642,7 @@ def save_progress(item_id: int, payload: ProgressUpdate):
     return {"saved": True}
 
 
-@app.get("/api/media/{torrent_hash}/{file_index}")
+@app.api_route("/api/media/{torrent_hash}/{file_index}", methods=["GET", "HEAD"])
 async def media_proxy(torrent_hash: str, file_index: int, request: Request):
     if file_index < 1:
         raise HTTPException(status_code=400, detail="File index must be 1 or greater")
@@ -681,8 +681,11 @@ async def media_proxy(torrent_hash: str, file_index: int, request: Request):
         # timeout. Keep a connection timeout, but do not abort while TorrServer
         # is waiting for peers or the first requested bytes.
         stream_timeout = httpx.Timeout(connect=8.0, read=None, write=30.0, pool=8.0)
+        # Keep responses uncompressed. AVPlay relies on exact byte
+        # offsets and Content-Length when requesting ranges from a file.
+        forwarded.setdefault("accept-encoding", "identity")
         outbound = request.app.state.http.build_request(
-            "GET",
+            request.method,
             url,
             params=params,
             headers=forwarded,
@@ -706,6 +709,18 @@ async def media_proxy(torrent_hash: str, file_index: int, request: Request):
         value = upstream.headers.get(name)
         if value:
             response_headers[name] = value
+
+    # TorrServer streams through Go http.ServeContent, which supports byte
+    # ranges even when the initial request itself did not contain Range.
+    response_headers.setdefault("accept-ranges", "bytes")
+
+    if request.method == "HEAD":
+        await upstream.aclose()
+        return Response(
+            content=b"",
+            status_code=upstream.status_code,
+            headers=response_headers,
+        )
 
     return StreamingResponse(
         upstream.aiter_bytes(),
