@@ -10,6 +10,11 @@
   var collections = [];
   var torrents = [];
   var torrentListRequestId = 0;
+  var torrentPage = 0;
+  var torrentFiles = [];
+  var torrentFilePage = 0;
+  var torrentPageSize = 25;
+  var selectedTorrentHash = "";
   var currentCollection = null;
   var currentView = "home";
   var activePlayer = false;
@@ -276,13 +281,19 @@
 
   function addTorrentModal() {
     var requestId = ++torrentListRequestId;
+    torrents = [];
+    torrentFiles = [];
+    torrentPage = 0;
+    torrentFilePage = 0;
+    selectedTorrentHash = "";
+
     openModal("<div class=\"modal-title\">Добавить видео из TorrServer</div>" +
       "<div class=\"modal-description\" id=\"torrent-list-status\">Получаем список раздач…</div>" +
       "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button></div>");
 
     var timeoutId = window.setTimeout(function () {
       if (requestId !== torrentListRequestId) { return; }
-      showTorrentListError("Сервер TorrCatalog не вернул список за 25 секунд. Проверь адрес /api/torrents и доступность TorrServer.");
+      showTorrentListError("Список не получен за 25 секунд. Проверь /api/torrents на сервере TorrCatalog.");
     }, 25000);
 
     api("/api/torrents").then(function (data) {
@@ -302,29 +313,13 @@
 
       if (!torrents.length) {
         openModal("<div class=\"modal-title\">Нет доступных раздач TorrServer</div>" +
-          "<div class=\"modal-description\">TorrServer подключён, но список раздач пуст или не содержит Info Hash.</div>" +
+          "<div class=\"modal-description\">Список раздач пуст или не содержит Info Hash.</div>" +
           "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Закрыть</button>" +
           "<button class=\"primary-button focusable\" data-action=\"retry-add-torrent\">Обновить</button></div>");
         return;
       }
 
-      var options = "";
-      for (var i = 0; i < torrents.length; i++) {
-        var t = torrents[i];
-        options += "<option value=\"" + esc(t.hash) + "\">" + esc(t.title || t.name || t.hash) + "</option>";
-      }
-      openModal("<div class=\"modal-title\">Добавить видео из TorrServer</div>" +
-        "<div class=\"modal-description\">Найдено раздач: " + torrents.length + ". Выбери раздачу и видеофайл.</div>" +
-        "<label class=\"field-label\" for=\"torrent-select\">Раздача</label>" +
-        "<select class=\"select-field focusable\" id=\"torrent-select\">" + options + "</select>" +
-        "<label class=\"field-label\" for=\"file-select\">Видео внутри раздачи</label>" +
-        "<select class=\"select-field focusable\" id=\"file-select\"><option>Загрузка...</option></select>" +
-        "<label class=\"field-label\" for=\"item-title\">Название в каталоге</label>" +
-        "<input class=\"text-field focusable\" id=\"item-title\" value=\"\" />" +
-        "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button>" +
-        "<button class=\"primary-button focusable\" data-action=\"save-item\">Добавить в коллекцию</button></div>");
-      document.getElementById("torrent-select").addEventListener("change", loadTorrentFiles);
-      loadTorrentFiles();
+      renderTorrentPicker();
     }).catch(function (error) {
       if (requestId !== torrentListRequestId) { return; }
       window.clearTimeout(timeoutId);
@@ -332,27 +327,115 @@
     });
   }
 
+  function renderTorrentPicker() {
+    var start = torrentPage * torrentPageSize;
+    var end = Math.min(start + torrentPageSize, torrents.length);
+    var options = "";
+    var i;
+    for (i = start; i < end; i++) {
+      var t = torrents[i];
+      options += "<option value=\"" + esc(t.hash) + "\">" +
+        esc(t.title || t.name || t.hash) + "</option>";
+    }
+
+    openModal("<div class=\"modal-title\">Добавить видео из TorrServer</div>" +
+      "<div class=\"modal-description\">Раздачи " + (start + 1) + "–" + end + " из " + torrents.length +
+      ". Выбери нужную раздачу.</div>" +
+      "<label class=\"field-label\" for=\"torrent-select\">Раздача</label>" +
+      "<select class=\"select-field focusable\" id=\"torrent-select\">" + options + "</select>" +
+      "<div class=\"picker-paging\">" +
+        "<button class=\"secondary-button focusable\" data-action=\"torrent-page-prev\"" +
+          (torrentPage === 0 ? " disabled" : "") + ">← Предыдущие</button>" +
+        "<span class=\"picker-page-label\">Страница " + (torrentPage + 1) + " / " +
+          Math.max(1, Math.ceil(torrents.length / torrentPageSize)) + "</span>" +
+        "<button class=\"secondary-button focusable\" data-action=\"torrent-page-next\"" +
+          (end >= torrents.length ? " disabled" : "") + ">Следующие →</button>" +
+      "</div>" +
+      "<label class=\"field-label\" for=\"file-select\">Видео внутри раздачи</label>" +
+      "<select class=\"select-field focusable\" id=\"file-select\"><option value=\"\">Загрузка…</option></select>" +
+      "<div class=\"picker-paging\" id=\"file-paging\"></div>" +
+      "<label class=\"field-label\" for=\"item-title\">Название в каталоге</label>" +
+      "<input class=\"text-field focusable\" id=\"item-title\" value=\"\" />" +
+      "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button>" +
+      "<button class=\"primary-button focusable\" data-action=\"save-item\">Добавить в коллекцию</button></div>");
+
+    var select = document.getElementById("torrent-select");
+    if (select) {
+      select.addEventListener("change", function () {
+        selectedTorrentHash = select.value;
+        torrentFilePage = 0;
+        loadTorrentFiles();
+      });
+      if (selectedTorrentHash) { select.value = selectedTorrentHash; }
+      if (!select.value && select.options.length) { select.selectedIndex = 0; }
+      selectedTorrentHash = select.value;
+    }
+    loadTorrentFiles();
+  }
+
+  function showTorrentListError(message) {
+    openModal("<div class=\"modal-title\">Не удалось получить список раздач</div>" +
+      "<div class=\"modal-description\">" + esc(message) + "</div>" +
+      "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button>" +
+      "<button class=\"primary-button focusable\" data-action=\"retry-add-torrent\">Повторить</button></div>");
+  }
+
   function loadTorrentFiles() {
     var torrentSelect = document.getElementById("torrent-select");
     var fileSelect = document.getElementById("file-select");
     if (!torrentSelect || !fileSelect) { return; }
     var hash = torrentSelect.value;
-    fileSelect.innerHTML = "<option>Загрузка...</option>";
+    selectedTorrentHash = hash;
+    fileSelect.innerHTML = "<option value=\"\">Загрузка файлов…</option>";
+
     api("/api/torrents/" + encodeURIComponent(hash)).then(function (torrent) {
-      var files = videoFiles(torrent);
-      var options = "";
-      for (var i = 0; i < files.length; i++) {
-        options += "<option value=\"" + files[i].id + "\">" + esc(files[i].path) + "</option>";
-      }
-      if (!options) { options = "<option value=\"\">Видео ещё не определено</option>"; }
-      fileSelect.innerHTML = options;
-      var title = document.getElementById("item-title");
-      if (title && files.length) { title.value = (files[0].path || "").split("/").pop(); }
-      focusFirst();
+      if (!document.getElementById("torrent-select") ||
+          document.getElementById("torrent-select").value !== hash) { return; }
+      torrentFiles = videoFiles(torrent);
+      torrentFilePage = 0;
+      renderTorrentFileOptions();
     }).catch(function (error) {
-      fileSelect.innerHTML = "<option value=\"\">Не удалось получить список файлов</option>";
-      notify(error.message);
+      var current = document.getElementById("file-select");
+      if (current) { current.innerHTML = "<option value=\"\">Ошибка загрузки файлов</option>"; }
+      notify("Не удалось получить файлы раздачи: " + error.message);
     });
+  }
+
+  function renderTorrentFileOptions() {
+    var fileSelect = document.getElementById("file-select");
+    var paging = document.getElementById("file-paging");
+    if (!fileSelect || !paging) { return; }
+
+    var start = torrentFilePage * torrentPageSize;
+    var end = Math.min(start + torrentPageSize, torrentFiles.length);
+    var options = "";
+    for (var i = start; i < end; i++) {
+      var file = torrentFiles[i];
+      options += "<option value=\"" + file.id + "\">" + esc(file.path || ("Файл " + file.id)) + "</option>";
+    }
+    if (!options) {
+      options = "<option value=\"\">Видео не найдено</option>";
+    }
+    fileSelect.innerHTML = options;
+
+    var title = document.getElementById("item-title");
+    if (title && end > start) {
+      title.value = (torrentFiles[start].path || "").split("/").pop();
+    }
+
+    if (torrentFiles.length > torrentPageSize) {
+      paging.innerHTML =
+        "<button class=\"secondary-button focusable\" data-action=\"file-page-prev\"" +
+          (torrentFilePage === 0 ? " disabled" : "") + ">← Предыдущие</button>" +
+        "<span class=\"picker-page-label\">Файлы " + (start + 1) + "–" + end + " из " + torrentFiles.length + "</span>" +
+        "<button class=\"secondary-button focusable\" data-action=\"file-page-next\"" +
+          (end >= torrentFiles.length ? " disabled" : "") + ">Следующие →</button>";
+    } else {
+      paging.innerHTML = torrentFiles.length ?
+        "<span class=\"picker-page-label\">Файлов: " + torrentFiles.length + "</span>" :
+        "<span class=\"picker-page-label\">Видео в этой раздаче не найдено</span>";
+    }
+    focusFirst();
   }
 
   function saveCollection(id) {
@@ -587,6 +670,10 @@
     else if (action === "edit-collection") { createCollectionModal(currentCollection); }
     else if (action === "save-collection") { saveCollection(id); }
     else if (action === "add-torrent" || action === "retry-add-torrent") { addTorrentModal(); }
+    else if (action === "torrent-page-prev" && torrentPage > 0) { torrentPage--; renderTorrentPicker(); }
+    else if (action === "torrent-page-next" && (torrentPage + 1) * torrentPageSize < torrents.length) { torrentPage++; renderTorrentPicker(); }
+    else if (action === "file-page-prev" && torrentFilePage > 0) { torrentFilePage--; renderTorrentFileOptions(); }
+    else if (action === "file-page-next" && (torrentFilePage + 1) * torrentPageSize < torrentFiles.length) { torrentFilePage++; renderTorrentFileOptions(); }
     else if (action === "save-item") { saveItem(); }
     else if (action === "play-item") { playItem(parseInt(id, 10)); }
     else if (action === "remove-item") { removeItem(parseInt(id, 10)); }
