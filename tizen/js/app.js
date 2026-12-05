@@ -107,7 +107,7 @@
     app.innerHTML =
       "<div class=\"topbar\">" +
         "<div class=\"brand\"><div class=\"brand-mark\">TC</div><div>" +
-          "<div class=\"brand-name\">TORRCATALOG</div><div class=\"brand-subtitle\">your movie library</div>" +
+          "<div class=\"brand-name\">TORRCATALOG</div><div class=\"brand-subtitle\">"+ APP_VERSION +"</div>" +
         "</div></div>" +
         "<div class=\"top-status\"><span class=\"status-dot " + (connected ? "online" : "offline") + "\"></span>" +
           (connected ? "TorrServer подключён" : "Нет связи с сервером") +
