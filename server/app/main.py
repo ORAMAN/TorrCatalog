@@ -661,7 +661,7 @@ async def media_proxy(torrent_hash: str, file_index: int, request: Request):
     # Unlike /play/{hash}/{id}, /stream can create/restore the torrent session
     # when it is only present in TorrServer's saved database.
     file_path = str(item["file_path"] or "")
-    file_name = file_path.replace("\\\\", "/").rsplit("/", 1)[-1]
+    file_name = file_path.replace(chr(92), "/").rsplit("/", 1)[-1]
     stream_path = "/stream/" + quote(file_name, safe="") if file_name else "/stream"
     url = TORRSERVER_URL + stream_path
     params = {
