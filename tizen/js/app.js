@@ -626,7 +626,7 @@
       return true;
     }
 
-    if (tag !== "select" && (key === 65385 || key === 10009 || key === 27 || key === 8)) {
+    if (tag !== "select" && (key === 65385 || key === 10009 || key === 27)) {
       active.blur();
       focusAction("close-modal");
       if (!document.activeElement || document.activeElement === document.body) {
