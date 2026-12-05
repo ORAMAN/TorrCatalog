@@ -7,7 +7,8 @@
 - GET /api/health — состояние приложения и TorrServer.
 - GET /api/settings — URL TorrServer, признак Basic Auth и необходимость API-ключа.
 - GET /api/torrents — список раздач TorrServer (POST /torrents, action=list).
-- GET /api/torrents/{hash} — сведения о раздаче и список файлов.
+- GET /api/torrents/{hash} — полные сведения о раздаче (служебный endpoint).
+- GET /api/torrents/{hash}/files?offset=0&limit=25 — постраничный список видеофайлов; возвращает total, offset, limit и files.
 
 ## Коллекции
 
