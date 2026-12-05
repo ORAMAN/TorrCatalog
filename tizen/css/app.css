@@ -544,3 +544,401 @@ button:disabled {
 .torrent-poster-empty { display:flex; align-items:center; justify-content:center; color:rgba(255,255,255,.8); font-size:24px; font-weight:bold; }
 .torrent-option-title { display:-webkit-box; min-width:0; overflow:hidden; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.25; }
 .torrent-selected-mark { position:absolute; right:9px; top:50%; margin-top:-10px; color:#9ff2c5; font-size:18px; font-weight:bold; }
+
+
+/* Full-screen card picker for Samsung TV: no native selects or text inputs. */
+.picker-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  padding: 22px 30px;
+  background: rgba(2, 4, 11, .94);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+.picker-window {
+  width: 100%;
+  max-width: 1860px;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 26px 34px 22px;
+  border: 1px solid rgba(169, 154, 255, .32);
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 85% 0%, rgba(75, 106, 198, .2), transparent 42%),
+    linear-gradient(145deg, #151e32, #0e1525 75%);
+  box-shadow: 0 30px 100px rgba(0, 0, 0, .65);
+}
+.picker-header {
+  flex: 0 0 auto;
+  min-height: 106px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid rgba(164, 179, 211, .14);
+}
+.picker-heading-block {
+  min-width: 0;
+}
+.picker-eyebrow {
+  color: #8d9bbb;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+.picker-title {
+  margin-top: 5px;
+  color: #f5f7ff;
+  font-size: 31px;
+  line-height: 1.15;
+  font-weight: bold;
+}
+.picker-description {
+  margin-top: 7px;
+  color: #9aa7c1;
+  font-size: 15px;
+  max-width: 900px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker-header-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.picker-header-actions .primary-button,
+.picker-header-actions .secondary-button {
+  min-height: 48px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+.picker-basket {
+  height: 48px;
+  min-width: 106px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #aebbd5;
+  border: 1px solid rgba(157, 172, 207, .17);
+  border-radius: 12px;
+  background: rgba(157, 172, 207, .07);
+  font-size: 14px;
+}
+.picker-basket-number {
+  color: #fff;
+  font-size: 21px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+.picker-section-title {
+  flex: 0 0 auto;
+  margin: 20px 0 14px;
+  color: #edf1fb;
+  font-size: 19px;
+  font-weight: bold;
+}
+.picker-section-title span {
+  margin-left: 8px;
+  color: #8f9db8;
+  font-size: 15px;
+  font-weight: normal;
+}
+.torrent-card-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-content: stretch;
+  overflow: hidden;
+}
+.torrent-card {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 11px;
+  text-align: left;
+  border: 1px solid rgba(154, 171, 207, .17);
+  border-radius: 14px;
+  background: rgba(23, 32, 53, .88);
+}
+.torrent-card:focus,
+.torrent-card.selected {
+  border-color: #a99aff;
+  outline: 3px solid rgba(169, 154, 255, .55);
+  outline-offset: 1px;
+  background: rgba(74, 72, 133, .5);
+}
+.torrent-card-poster {
+  flex: 0 0 76px;
+  width: 76px;
+  height: 112px;
+  max-height: 100%;
+  border-radius: 8px;
+  border: 1px solid rgba(194, 206, 238, .16);
+  background-color: #293653;
+  background-size: cover;
+  background-position: center;
+}
+.torrent-card-poster-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255,255,255,.82);
+  font-size: 34px;
+  font-weight: bold;
+  background:
+    radial-gradient(circle at 30% 20%, rgba(113, 96, 255, .6), transparent 55%),
+    linear-gradient(145deg, #293454, #11182a 75%);
+}
+.torrent-card-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+}
+.torrent-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  color: #f0f3fc;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: bold;
+}
+.torrent-card-subtitle {
+  color: #8796b3;
+  font-size: 12px;
+}
+.torrent-card-selected {
+  color: #a7edc7;
+  font-weight: bold;
+}
+.torrent-card-check {
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  color: #a7edc7;
+  font-size: 18px;
+  font-weight: bold;
+}
+.picker-pagination {
+  flex: 0 0 auto;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 12px;
+}
+.picker-pagination .secondary-button {
+  min-height: 42px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+.picker-page-label {
+  flex: 1;
+  color: #9eabc5;
+  font-size: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.picker-file-toolbar {
+  flex: 0 0 auto;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.picker-file-summary {
+  color: #e4e9f5;
+  font-size: 16px;
+}
+.picker-file-summary b {
+  color: #fff;
+  font-size: 20px;
+}
+.picker-file-summary span {
+  margin-left: 9px;
+  color: #9ba9c4;
+  font-size: 14px;
+}
+.picker-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.picker-file-actions .secondary-button {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.file-card-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 11px;
+  align-content: stretch;
+  overflow: hidden;
+}
+.file-card {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  text-align: left;
+  border: 1px solid rgba(154, 171, 207, .17);
+  border-radius: 13px;
+  background: rgba(23, 32, 53, .88);
+}
+.file-card:focus,
+.file-card.selected {
+  border-color: #a99aff;
+  outline: 3px solid rgba(169, 154, 255, .55);
+  outline-offset: 1px;
+  background: rgba(74, 72, 133, .52);
+}
+.file-card.already-added {
+  opacity: .42;
+}
+.file-card-icon {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  color: #c3baff;
+  background: rgba(123, 103, 255, .17);
+  border: 1px solid rgba(169, 154, 255, .25);
+  font-size: 21px;
+  font-weight: bold;
+}
+.file-card.selected .file-card-icon {
+  color: #9cf0c2;
+  background: rgba(75, 211, 155, .15);
+  border-color: rgba(75, 211, 155, .35);
+}
+.file-card-details {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.file-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: #f0f3fc;
+  font-size: 15px;
+  line-height: 1.25;
+  font-weight: bold;
+  word-break: break-word;
+}
+.file-card-folder {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #8998b5;
+  font-size: 12px;
+}
+.file-card-meta {
+  color: #a8b4ca;
+  font-size: 12px;
+}
+.picker-loading,
+.picker-empty,
+.picker-error {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #a0aec8;
+  font-size: 17px;
+}
+.picker-loading-title,
+.picker-empty-title {
+  margin-bottom: 10px;
+  color: #f1f4fc;
+  font-size: 25px;
+  font-weight: bold;
+}
+.picker-loading-text {
+  margin-top: 4px;
+  color: #98a6c1;
+  font-size: 15px;
+}
+.picker-spinner {
+  width: 42px;
+  height: 42px;
+  margin-bottom: 22px;
+  border: 4px solid rgba(169,154,255,.2);
+  border-top-color: #a99aff;
+  border-radius: 50%;
+  -webkit-animation: picker-spin 1s linear infinite;
+  animation: picker-spin 1s linear infinite;
+}
+@-webkit-keyframes picker-spin { from { -webkit-transform: rotate(0deg); } to { -webkit-transform: rotate(360deg); } }
+@keyframes picker-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.picker-loading .picker-back-button {
+  position: absolute;
+  top: 42px;
+  left: 42px;
+}
+.picker-empty button {
+  margin-top: 24px;
+}
+.picker-error {
+  padding: 30px 12%;
+  line-height: 1.5;
+}
+.picker-error-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 26px;
+}
+.picker-error-actions button {
+  min-width: 150px;
+}
+@media screen and (max-height: 900px) {
+  .picker-backdrop { padding: 12px 18px; }
+  .picker-window { padding: 18px 24px 14px; }
+  .picker-header { min-height: 88px; }
+  .torrent-card-grid { gap: 10px; }
+  .torrent-card { padding: 8px; }
+  .torrent-card-poster { width: 64px; flex-basis: 64px; height: 96px; }
+  .file-card-grid { gap: 8px; }
+  .file-card { padding: 8px 10px; }
+}
