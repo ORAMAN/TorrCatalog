@@ -3,7 +3,7 @@
   "use strict";
 
   var DEFAULT_API = "http://192.168.1.180:8091";
-  var APP_VERSION = "0.1.6";
+  var APP_VERSION = "0.1.7";
   var app = document.getElementById("app");
   var modalRoot = document.getElementById("modal-root");
   var apiBase = readSetting("torrcatalog_api") || DEFAULT_API;
@@ -805,7 +805,16 @@
       return true;
     }
 
-    // Leave arrows, Enter and editing keys to the TV's native IME/browser.
+    // In a text field, Up/Down leave the field and move TV focus to the
+    // nearest control. Left/Right remain available for caret movement and
+    // Samsung IME navigation; Enter and other editing keys stay native.
+    if (tag !== "select" && (key === 38 || key === 40)) {
+      event.preventDefault();
+      moveFocus(key === 38 ? "up" : "down");
+      return true;
+    }
+
+    // Keep native select navigation and text editing behavior.
     return true;
   }
 
