@@ -3,7 +3,7 @@
   "use strict";
 
   var DEFAULT_API = "http://192.168.1.180:8091";
-  var APP_VERSION = "0.2.2";
+  var APP_VERSION = "0.2.3";
   var app = document.getElementById("app");
   var modalRoot = document.getElementById("modal-root");
   var apiBase = readSetting("torrcatalog_api") || DEFAULT_API;
@@ -583,6 +583,61 @@
     }).catch(function (error) { notify("Ошибка подключения: " + error.message); });
   }
 
+  function avplayErrorText(error) {
+    if (error === null || error === undefined) { return "пустой код ошибки"; }
+    if (typeof error === "string") { return error; }
+    if (error.name || error.message) {
+      return String(error.name || "AVPlay") + (error.message ? ": " + error.message : "");
+    }
+    try { return JSON.stringify(error); } catch (e) {}
+    return String(error);
+  }
+
+  function avplayState(player) {
+    try { return String(player.getState()); } catch (e) { return "неизвестно"; }
+  }
+
+  function probeHttpStream(url) {
+    return new Promise(function (resolve) {
+      var result = {headStatus: 0, rangeStatus: 0, contentType: "", contentLength: "", contentRange: "", acceptRanges: "", receivedBytes: 0, error: ""};
+      var completed = false;
+      function finish() { if (!completed) { completed = true; resolve(result); } }
+      function rangeRequest() {
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", url, true);
+        xhr.timeout = 15000;
+        xhr.responseType = "arraybuffer";
+        xhr.setRequestHeader("Range", "bytes=0-1023");
+        xhr.onload = function () {
+          result.rangeStatus = xhr.status;
+          result.contentType = xhr.getResponseHeader("Content-Type") || result.contentType;
+          result.contentLength = xhr.getResponseHeader("Content-Length") || result.contentLength;
+          result.contentRange = xhr.getResponseHeader("Content-Range") || "";
+          result.acceptRanges = xhr.getResponseHeader("Accept-Ranges") || result.acceptRanges;
+          try { result.receivedBytes = xhr.response ? xhr.response.byteLength : 0; } catch (e) {}
+          finish();
+        };
+        xhr.onerror = function () { result.error = "GET Range: сетевой/CORS сбой"; finish(); };
+        xhr.ontimeout = function () { result.error = "GET Range: тайм-аут 15 секунд"; finish(); };
+        try { xhr.send(); } catch (e) { result.error = "GET Range: " + avplayErrorText(e); finish(); }
+      }
+      var head = new XMLHttpRequest();
+      head.open("HEAD", url, true);
+      head.timeout = 10000;
+      head.onload = function () {
+        result.headStatus = head.status;
+        result.contentType = head.getResponseHeader("Content-Type") || "";
+        result.contentLength = head.getResponseHeader("Content-Length") || "";
+        result.acceptRanges = head.getResponseHeader("Accept-Ranges") || "";
+        rangeRequest();
+      };
+      head.onerror = function () { result.error = "HEAD: сетевой/CORS сбой"; rangeRequest(); };
+      head.ontimeout = function () { result.error = "HEAD: тайм-аут 10 секунд"; rangeRequest(); };
+      try { head.send(); } catch (e) { result.error = "HEAD: " + avplayErrorText(e); rangeRequest(); }
+      window.setTimeout(finish, 27000);
+    });
+  }
+
   function playItem(id) {
     if (typeof webapis === "undefined" || !webapis.avplay) {
       notify("AVPlay недоступен. Запусти приложение на телевизоре Samsung.");
@@ -597,49 +652,75 @@
     activePlayer = true;
     var streamUrl = apiBase.replace(/\/$/, "") + item.stream_path;
     if (apiKey) { streamUrl += "?api_key=" + encodeURIComponent(apiKey); }
-    showPlayerUi("Подключение к TorrServer...");
+    showPlayerUi("Проверка доступа к медиапотоку…");
+    setPlayerDiagnostic("Проверяются HEAD и GET Range bytes=0-1023");
+    probeHttpStream(streamUrl).then(function (probe) {
+      var report = "HTTP HEAD=" + (probe.headStatus || "ошибка") +
+        "; Range GET=" + (probe.rangeStatus || "ошибка") +
+        "; MIME=" + (probe.contentType || "не указан") +
+        "; Content-Length=" + (probe.contentLength || "не указан") +
+        "; Content-Range=" + (probe.contentRange || "не получен") +
+        "; Accept-Ranges=" + (probe.acceptRanges || "не получен") +
+        "; байт получено=" + probe.receivedBytes + (probe.error ? "; " + probe.error : "");
+      setPlayerDiagnostic(report);
+      startAvplayPlayback(streamUrl, item, report);
+    });
+  }
+
+  function startAvplayPlayback(streamUrl, item, probeReport) {
     var player = webapis.avplay;
     try {
+      try { player.stop(); } catch (stopError) {}
+      try { player.close(); } catch (closeError) {}
       player.open(streamUrl);
-      if (player.setDisplayMethod) {
-        try { player.setDisplayMethod("PLAYER_DISPLAY_MODE_FULL_SCREEN"); } catch (displayError) {}
-      }
-      player.setDisplayRect(0, 0, 1920, 1080);
       player.setListener({
         onbufferingstart: function () { setPlayerStatus("Буферизация…"); },
         onbufferingprogress: function (percent) { setPlayerStatus("Буферизация " + percent + "%"); },
         onbufferingcomplete: function () { setPlayerStatus("Воспроизведение"); },
-        onstreamcompleted: function () {
-          savePlayerProgress(true);
-          closePlayer(true);
-          notify("Просмотр завершён");
+        onstreamcompleted: function () { savePlayerProgress(true); closePlayer(true); notify("Просмотр завершён"); },
+        onerror: function (error) {
+          setPlayerStatus("AVPlay: " + avplayErrorText(error));
+          setPlayerDiagnostic("AVPlay onerror=" + avplayErrorText(error) + "; state=" + avplayState(player) + "; " + probeReport);
         },
-        onerror: function (error) { setPlayerStatus("Ошибка плеера: " + error); },
-        onerrormsg: function (message) { setPlayerStatus("Ошибка: " + message); }
+        onerrormsg: function (error, message) {
+          setPlayerDiagnostic("AVPlay onerrormsg=" + avplayErrorText(error) + "; message=" + String(message) + "; " + probeReport);
+        },
+        onevent: function (eventType, eventData) {
+          var name = String(eventType);
+          if (name.indexOf("HTTP_ERROR") >= 0 || name === "PLAYER_MSG_HTTP_ERROR_CODE") {
+            setPlayerDiagnostic("AVPlay HTTP event=" + name + "; data=" + String(eventData) + "; " + probeReport);
+          }
+        }
       });
+      player.setDisplayRect(0, 0, 1920, 1080);
+      if (player.setDisplayMethod) { try { player.setDisplayMethod("PLAYER_DISPLAY_MODE_FULL_SCREEN"); } catch (displayError) {} }
+      setPlayerStatus("Подготовка потока…");
       player.prepareAsync(function () {
         try {
-          if (item.position_seconds > 20 && player.seekTo) {
-            player.seekTo(Math.floor(item.position_seconds * 1000), function () {}, function () {});
-          }
+          if (item.position_seconds > 20 && player.seekTo) { player.seekTo(Math.floor(item.position_seconds * 1000), function () {}, function () {}); }
           player.play();
           setPlayerStatus("Воспроизведение");
+          setPlayerDiagnostic("AVPlay state=" + avplayState(player) + "; " + probeReport);
           startProgressTimer();
-        } catch (error) { setPlayerStatus("Не удалось начать воспроизведение: " + error.message); }
+        } catch (error) {
+          setPlayerStatus("Не удалось начать воспроизведение: " + avplayErrorText(error));
+          setPlayerDiagnostic("play() error=" + avplayErrorText(error) + "; state=" + avplayState(player) + "; " + probeReport);
+        }
       }, function (error) {
-        setPlayerStatus("Ошибка подготовки потока: " + error);
+        setPlayerStatus("Ошибка подготовки потока: " + avplayErrorText(error));
+        setPlayerDiagnostic("prepareAsync error=" + avplayErrorText(error) + "; state=" + avplayState(player) + "; " + probeReport);
       });
     } catch (error) {
       activePlayer = false;
       modalRoot.innerHTML = "";
-      notify("AVPlay: " + error.message);
+      notify("AVPlay: " + avplayErrorText(error));
     }
   }
-
   function showPlayerUi(status) {
     modalRoot.innerHTML = "<div class=\"player-screen\"><div class=\"player-top\"><div>" +
       "<div class=\"player-title\">" + esc(playerItem.title) + "</div><div id=\"player-status\" class=\"player-status\">" + esc(status) + "</div>" +
       "</div><button class=\"secondary-button focusable\" data-action=\"close-player\">Закрыть ✕</button></div>" +
+      "<div id=\"player-diagnostic\" class=\"player-diagnostic\"></div>" +
       "<div class=\"player-bottom\"><div class=\"player-controls\">" +
       "<button class=\"focusable\" data-action=\"seek-back\">↶ 10 сек</button>" +
       "<button class=\"focusable\" data-action=\"toggle-player\">Ⅱ Пауза</button>" +
@@ -651,6 +732,11 @@
   function setPlayerStatus(text) {
     var node = document.getElementById("player-status");
     if (node) { node.textContent = text; }
+  }
+
+  function setPlayerDiagnostic(text) {
+    var node = document.getElementById("player-diagnostic");
+    if (node) { node.textContent = text || ""; }
   }
 
   function startProgressTimer() {
