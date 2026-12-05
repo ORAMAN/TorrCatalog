@@ -23,9 +23,10 @@ TorrCatalog — локальный каталог коллекций фильм�
 1. Скопируйте .env.example в .env.
 2. Укажите TORRSERVER_URL — адрес TorrServer, доступный из контейнера TorrCatalog. Используйте именно опубликованный адрес/порт TrueNAS, а не внутренний адрес контейнера.
 3. При включённой авторизации TorrServer заполните TORRSERVER_USERNAME и TORRSERVER_PASSWORD.
-4. При необходимости измените CATALOG_PORT.
-5. Запустите: docker compose up -d --build
-6. Проверьте: http://АДРЕС-TRUENAS:8091/api/health
+4. Укажите CATALOG_DATA_PATH как постоянный каталог TrueNAS (пример: /mnt/MAIN_PULL/APPS/TorrCatalog/data) и создайте его. При необходимости измените CATALOG_PORT.
+5. Проверьте TORRSERVER_URL и порт TorrServer, опубликованный на TrueNAS.
+6. Запустите: docker compose up -d --build
+7. Проверьте: http://АДРЕС-TRUENAS:8091/api/health
 
 Каталог создаёт собственную базу в каталоге данных контейнера. Данные TorrServer не монтируются и не изменяются.
 
