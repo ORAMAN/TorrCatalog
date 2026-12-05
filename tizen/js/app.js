@@ -1,0 +1,597 @@
+/* TorrCatalog TV client. Kept ES5-friendly for Tizen 4.0 / Chromium M56. */
+(function () {
+  "use strict";
+
+  var DEFAULT_API = "http://192.168.1.180:8091";
+  var app = document.getElementById("app");
+  var modalRoot = document.getElementById("modal-root");
+  var apiBase = readSetting("torrcatalog_api") || DEFAULT_API;
+  var apiKey = readSetting("torrcatalog_key") || "";
+  var collections = [];
+  var torrents = [];
+  var currentCollection = null;
+  var currentView = "home";
+  var activePlayer = false;
+  var playerItem = null;
+  var playerTimer = null;
+  var lastMessageTimer = null;
+
+  function readSetting(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+  }
+
+  function writeSetting(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (e) {}
+  }
+
+  function esc(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function api(path, options) {
+    options = options || {};
+    options.headers = options.headers || {};
+    options.headers.Accept = "application/json";
+    if (apiKey) { options.headers["X-API-Key"] = apiKey; }
+    if (options.body && typeof options.body !== "string") {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(options.body);
+    }
+    return fetch(apiBase.replace(/\/$/, "") + path, options).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          var message = text;
+          try { message = JSON.parse(text).detail || text; } catch (e) {}
+          throw new Error(message || ("HTTP " + response.status));
+        });
+      }
+      if (response.status === 204) { return null; }
+      return response.text().then(function (text) {
+        if (!text) { return null; }
+        try { return JSON.parse(text); } catch (e) { return text; }
+      });
+    });
+  }
+
+  function notify(text) {
+    var old = document.getElementById("tc-message");
+    if (old && old.parentNode) { old.parentNode.removeChild(old); }
+    var node = document.createElement("div");
+    node.id = "tc-message";
+    node.className = "message";
+    node.textContent = text;
+    document.body.appendChild(node);
+    if (lastMessageTimer) { clearTimeout(lastMessageTimer); }
+    lastMessageTimer = setTimeout(function () {
+      if (node.parentNode) { node.parentNode.removeChild(node); }
+    }, 3500);
+  }
+
+  function posterStyle(url) {
+    if (!url) { return ""; }
+    return " style=\"background-image:url('" + esc(url).replace(/'/g, "%27") + "')\"";
+  }
+
+  function posterMarkup(url, title, extraClass) {
+    var initial = esc((title || "?").substring(0, 1).toUpperCase());
+    return "<div class=\"poster " + (extraClass || "") + "\"" + posterStyle(url) +
+      (url ? "></div>" : "><span class=\"poster-initial\">" + initial + "</span></div>");
+  }
+
+  function focusFirst() {
+    window.setTimeout(function () {
+      var root = modalRoot.innerHTML ? modalRoot : app;
+      var node = root.querySelector(".focusable:not([disabled])");
+      if (node && node.focus) { node.focus(); }
+    }, 60);
+  }
+
+  function navButton(label, view) {
+    return "<button class=\"nav-button focusable " + (currentView === view ? "active" : "") +
+      "\" data-action=\"navigate\" data-view=\"" + view + "\">" + label + "</button>";
+  }
+
+  function shell(content, connected) {
+    app.innerHTML =
+      "<div class=\"topbar\">" +
+        "<div class=\"brand\"><div class=\"brand-mark\">TC</div><div>" +
+          "<div class=\"brand-name\">TORRCATALOG</div><div class=\"brand-subtitle\">your movie library</div>" +
+        "</div></div>" +
+        "<div class=\"top-status\"><span class=\"status-dot " + (connected ? "online" : "offline") + "\"></span>" +
+          (connected ? "TorrServer подключён" : "Нет связи с сервером") +
+        "</div>" +
+      "</div>" +
+      "<div class=\"navbar\">" +
+        navButton("Главная", "home") +
+        navButton("Коллекции", "collections") +
+        navButton("Настройки", "settings") +
+      "</div>" +
+      "<main class=\"content\">" + content + "</main>";
+    focusFirst();
+  }
+
+  function loadHome() {
+    Promise.all([api("/api/collections"), api("/api/health")]).then(function (result) {
+      collections = result[0] || [];
+      var connected = !!(result[1] && result[1].torrserver && result[1].torrserver.connected);
+      renderHome(connected);
+    }).catch(function (error) {
+      collections = [];
+      renderHome(false);
+      notify("Сервер каталога недоступен: " + error.message);
+    });
+  }
+
+  function renderHome(connected) {
+    currentView = "home";
+    var cards = "";
+    var list = collections.slice(0, 12);
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      cards += "<button class=\"collection-card focusable\" data-action=\"open-collection\" data-id=\"" + c.id + "\">" +
+        posterMarkup(c.poster_url, c.title) +
+        "<div class=\"card-title\">" + esc(c.title) + "</div>" +
+        "<div class=\"card-meta\">" + (c.item_count || 0) + " видео</div></button>";
+    }
+    var body = "<div class=\"page-heading\"><div><h1 class=\"page-title\">Твоя фильмотека</h1>" +
+      "<div class=\"page-description\">Собирай фильмы и серии из разных раздач в собственные коллекции</div></div>" +
+      "<div class=\"action-row\"><button class=\"primary-button focusable\" data-action=\"create-collection\">＋ Создать коллекцию</button></div></div>";
+    if (cards) {
+      body += "<div class=\"card-grid\">" + cards + "</div>";
+    } else {
+      body += "<div class=\"empty-state\"><div class=\"empty-title\">Коллекции пока не созданы</div>" +
+        "Создай подборку, например «Матрица», и добавь в неё отдельные торрент-раздачи." +
+        "<br><br><button class=\"primary-button focusable\" data-action=\"create-collection\">Создать первую коллекцию</button></div>";
+    }
+    shell(body, connected);
+  }
+
+  function loadCollections() {
+    api("/api/collections").then(function (data) {
+      collections = data || [];
+      renderCollections();
+    }).catch(function (error) { notify(error.message); });
+  }
+
+  function renderCollections() {
+    currentView = "collections";
+    var cards = "";
+    for (var i = 0; i < collections.length; i++) {
+      var c = collections[i];
+      cards += "<button class=\"collection-card focusable\" data-action=\"open-collection\" data-id=\"" + c.id + "\">" +
+        posterMarkup(c.poster_url, c.title) +
+        "<div class=\"card-title\">" + esc(c.title) + "</div>" +
+        "<div class=\"card-meta\">" + (c.item_count || 0) + " видео</div></button>";
+    }
+    var content = "<div class=\"page-heading\"><div><h1 class=\"page-title\">Мои коллекции</h1>" +
+      "<div class=\"page-description\">Управляй подборками фильмов и сериалов</div></div>" +
+      "<button class=\"primary-button focusable\" data-action=\"create-collection\">＋ Новая коллекция</button></div>";
+    content += cards ? "<div class=\"card-grid\">" + cards + "</div>" :
+      "<div class=\"empty-state\"><div class=\"empty-title\">Здесь пока пусто</div>Создай первую коллекцию.</div>";
+    shell(content, true);
+  }
+
+  function openCollection(id) {
+    api("/api/collections/" + id).then(function (collection) {
+      currentCollection = collection;
+      currentView = "detail";
+      renderDetail();
+    }).catch(function (error) { notify(error.message); });
+  }
+
+  function renderDetail() {
+    var c = currentCollection;
+    if (!c) { loadCollections(); return; }
+    var items = "";
+    for (var i = 0; i < c.items.length; i++) {
+      var item = c.items[i];
+      var pct = item.duration_seconds > 0 ?
+        Math.min(100, Math.round(item.position_seconds * 100 / item.duration_seconds)) : 0;
+      items += "<div class=\"item-row-wrap\"><button class=\"item-row focusable\" data-action=\"play-item\" data-id=\"" + item.id + "\">" +
+        "<div class=\"item-thumb\"" + posterStyle(item.poster_url || c.poster_url) + "></div>" +
+        "<div class=\"item-main\"><div class=\"item-title\">" + esc(item.title) + "</div>" +
+        "<div class=\"item-path\">" + esc(item.file_path || ("Файл " + item.file_index)) +
+        (item.watched ? " · Просмотрено" : "") + "</div>" +
+        "<div class=\"item-progress\"><span style=\"width:" + pct + "%\"></span></div></div></button>" +
+        "<button class=\"danger-button focusable item-remove\" data-action=\"remove-item\" data-id=\"" + item.id + "\">×</button></div>";
+    }
+    var content = "<div class=\"page-heading\"><div><h1 class=\"page-title\">" + esc(c.title) + "</h1>" +
+      "<div class=\"page-description\">" + esc(c.description || "Коллекция") + " · " + c.items.length + " видео</div></div>" +
+      "<div class=\"action-row\"><button class=\"secondary-button focusable\" data-action=\"edit-collection\">Изменить</button>" +
+      "<button class=\"primary-button focusable\" data-action=\"add-torrent\">＋ Добавить видео</button>" +
+      "<button class=\"secondary-button focusable\" data-action=\"back-collections\">← Назад</button></div></div>" +
+      "<div class=\"detail-layout\"><div class=\"detail-poster\"" + posterStyle(c.poster_url) + "></div>" +
+      "<div class=\"detail-info\"><div class=\"item-list\">" +
+      (items || "<div class=\"empty-state\"><div class=\"empty-title\">В коллекции ещё нет видео</div>Добавь существующую раздачу TorrServer.</div>") +
+      "</div></div></div>";
+    shell(content, true);
+  }
+
+  function renderSettings() {
+    currentView = "settings";
+    var content = "<div class=\"page-heading\"><div><h1 class=\"page-title\">Настройки подключения</h1>" +
+      "<div class=\"page-description\">Адрес сервера каталога в домашней сети</div></div></div>" +
+      "<div class=\"settings-panel\"><label class=\"field-label\" for=\"api-address\">Адрес TorrCatalog API</label>" +
+      "<input id=\"api-address\" class=\"text-field focusable\" type=\"text\" value=\"" + esc(apiBase) + "\" />" +
+      "<label class=\"field-label\" for=\"api-key\">API-ключ (если включён на сервере)</label>" +
+      "<input id=\"api-key\" class=\"text-field focusable\" type=\"password\" value=\"" + esc(apiKey) + "\" />" +
+      "<div class=\"help-text\">Например, http://192.168.1.180:8091. Адрес и порт должны соответствовать настройкам Docker-контейнера TorrCatalog на TrueNAS.</div>" +
+      "<div class=\"action-row\" style=\"margin-top:24px\"><button class=\"primary-button focusable\" data-action=\"save-settings\">Сохранить и проверить</button>" +
+      "<button class=\"secondary-button focusable\" data-action=\"home\">На главную</button></div></div>";
+    shell(content, false);
+  }
+
+  function openModal(html) {
+    modalRoot.innerHTML = "<div class=\"modal-backdrop\"><div class=\"modal\">" + html + "</div></div>";
+    focusFirst();
+  }
+
+  function closeModal() { modalRoot.innerHTML = ""; }
+
+  function createCollectionModal(collection) {
+    collection = collection || {};
+    var isEdit = !!collection.id;
+    openModal(
+      "<div class=\"modal-title\">" + (isEdit ? "Изменить коллекцию" : "Новая коллекция") + "</div>" +
+      "<div class=\"modal-description\">Название, тип и постер подборки</div>" +
+      "<label class=\"field-label\" for=\"collection-title\">Название</label>" +
+      "<input class=\"text-field focusable\" id=\"collection-title\" maxlength=\"200\" value=\"" + esc(collection.title || "") + "\" />" +
+      "<label class=\"field-label\" for=\"collection-kind\">Тип</label>" +
+      "<select class=\"select-field focusable\" id=\"collection-kind\">" +
+        "<option value=\"collection\">Коллекция фильмов</option><option value=\"series\">Сериал</option><option value=\"movie\">Один фильм</option></select>" +
+      "<label class=\"field-label\" for=\"collection-poster\">URL постера (необязательно)</label>" +
+      "<input class=\"text-field focusable\" id=\"collection-poster\" value=\"" + esc(collection.poster_url || "") + "\" />" +
+      "<label class=\"field-label\" for=\"collection-description\">Описание</label>" +
+      "<input class=\"text-field focusable\" id=\"collection-description\" value=\"" + esc(collection.description || "") + "\" />" +
+      "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button>" +
+      "<button class=\"primary-button focusable\" data-action=\"save-collection\" data-id=\"" + (collection.id || "") + "\">Сохранить</button></div>"
+    );
+    document.getElementById("collection-kind").value = collection.kind || "collection";
+  }
+
+  function videoFiles(torrent) {
+    var files = torrent && torrent.file_stats ? torrent.file_stats : [];
+    var result = [];
+    var videoPattern = /\.(mkv|mp4|m4v|avi|mov|ts|webm|mpg|mpeg|wmv)$/i;
+    for (var i = 0; i < files.length; i++) {
+      if (videoPattern.test(files[i].path || "")) { result.push(files[i]); }
+    }
+    return result.length ? result : files;
+  }
+
+  function addTorrentModal() {
+    api("/api/torrents").then(function (data) {
+      torrents = data || [];
+      if (!torrents.length) {
+        openModal("<div class=\"modal-title\">Нет раздач TorrServer</div><div class=\"modal-description\">Сначала добавь торрент в TorrServer.</div>" +
+          "<div class=\"modal-actions\"><button class=\"primary-button focusable\" data-action=\"close-modal\">Понятно</button></div>");
+        return;
+      }
+      var options = "";
+      for (var i = 0; i < torrents.length; i++) {
+        var t = torrents[i];
+        options += "<option value=\"" + esc(t.hash) + "\">" + esc(t.title || t.name || t.hash) + "</option>";
+      }
+      openModal("<div class=\"modal-title\">Добавить видео из TorrServer</div>" +
+        "<div class=\"modal-description\">Выбери существующую раздачу и видеофайл. TorrServer не будет изменён.</div>" +
+        "<label class=\"field-label\" for=\"torrent-select\">Раздача</label>" +
+        "<select class=\"select-field focusable\" id=\"torrent-select\">" + options + "</select>" +
+        "<label class=\"field-label\" for=\"file-select\">Видео внутри раздачи</label>" +
+        "<select class=\"select-field focusable\" id=\"file-select\"><option>Загрузка...</option></select>" +
+        "<label class=\"field-label\" for=\"item-title\">Название в каталоге</label>" +
+        "<input class=\"text-field focusable\" id=\"item-title\" value=\"\" />" +
+        "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button>" +
+        "<button class=\"primary-button focusable\" data-action=\"save-item\">Добавить в коллекцию</button></div>");
+      document.getElementById("torrent-select").addEventListener("change", loadTorrentFiles);
+      loadTorrentFiles();
+    }).catch(function (error) { notify(error.message); });
+  }
+
+  function loadTorrentFiles() {
+    var torrentSelect = document.getElementById("torrent-select");
+    var fileSelect = document.getElementById("file-select");
+    if (!torrentSelect || !fileSelect) { return; }
+    var hash = torrentSelect.value;
+    fileSelect.innerHTML = "<option>Загрузка...</option>";
+    api("/api/torrents/" + encodeURIComponent(hash)).then(function (torrent) {
+      var files = videoFiles(torrent);
+      var options = "";
+      for (var i = 0; i < files.length; i++) {
+        options += "<option value=\"" + files[i].id + "\">" + esc(files[i].path) + "</option>";
+      }
+      if (!options) { options = "<option value=\"\">Видео ещё не определено</option>"; }
+      fileSelect.innerHTML = options;
+      var title = document.getElementById("item-title");
+      if (title && files.length) { title.value = (files[0].path || "").split("/").pop(); }
+      focusFirst();
+    }).catch(function (error) {
+      fileSelect.innerHTML = "<option value=\"\">Не удалось получить список файлов</option>";
+      notify(error.message);
+    });
+  }
+
+  function saveCollection(id) {
+    var title = document.getElementById("collection-title").value.trim();
+    if (!title) { notify("Укажи название коллекции"); return; }
+    var payload = {
+      title: title,
+      kind: document.getElementById("collection-kind").value,
+      poster_url: document.getElementById("collection-poster").value.trim(),
+      description: document.getElementById("collection-description").value.trim()
+    };
+    api(id ? "/api/collections/" + id : "/api/collections", {
+      method: id ? "PATCH" : "POST", body: payload
+    }).then(function () {
+      closeModal();
+      notify("Коллекция сохранена");
+      if (id) { openCollection(id); } else { loadHome(); }
+    }).catch(function (error) { notify(error.message); });
+  }
+
+  function saveItem() {
+    var torrentSelect = document.getElementById("torrent-select");
+    var fileSelect = document.getElementById("file-select");
+    if (!torrentSelect || !fileSelect || !fileSelect.value) {
+      notify("Выбери видеофайл"); return;
+    }
+    var title = document.getElementById("item-title").value.trim();
+    api("/api/collections/" + currentCollection.id + "/items", {
+      method: "POST",
+      body: {
+        torrent_hash: torrentSelect.value,
+        file_index: parseInt(fileSelect.value, 10),
+        title: title || null,
+        poster_url: ""
+      }
+    }).then(function () {
+      closeModal();
+      notify("Видео добавлено в коллекцию");
+      openCollection(currentCollection.id);
+    }).catch(function (error) { notify(error.message); });
+  }
+
+  function removeItem(id) {
+    if (!window.confirm("Убрать это видео из коллекции? Исходная раздача TorrServer останется без изменений.")) { return; }
+    api("/api/items/" + id, { method: "DELETE" }).then(function () {
+      notify("Запись удалена из каталога");
+      openCollection(currentCollection.id);
+    }).catch(function (error) { notify(error.message); });
+  }
+
+  function saveSettings() {
+    var address = document.getElementById("api-address").value.trim().replace(/\/$/, "");
+    var key = document.getElementById("api-key").value.trim();
+    if (!/^https?:\/\//i.test(address)) { notify("Адрес должен начинаться с http:// или https://"); return; }
+    apiBase = address;
+    apiKey = key;
+    writeSetting("torrcatalog_api", apiBase);
+    writeSetting("torrcatalog_key", apiKey);
+    api("/api/health").then(function (result) {
+      notify(result.torrserver && result.torrserver.connected ? "Подключение успешно" : "Каталог доступен, но TorrServer не отвечает");
+      loadHome();
+    }).catch(function (error) { notify("Ошибка подключения: " + error.message); });
+  }
+
+  function playItem(id) {
+    if (typeof webapis === "undefined" || !webapis.avplay) {
+      notify("AVPlay недоступен. Запусти приложение на телевизоре Samsung.");
+      return;
+    }
+    var item = null;
+    for (var i = 0; i < currentCollection.items.length; i++) {
+      if (currentCollection.items[i].id === id) { item = currentCollection.items[i]; break; }
+    }
+    if (!item) { return; }
+    playerItem = item;
+    activePlayer = true;
+    var streamUrl = apiBase.replace(/\/$/, "") + item.stream_path;
+    if (apiKey) { streamUrl += "?api_key=" + encodeURIComponent(apiKey); }
+    showPlayerUi("Подключение к TorrServer...");
+    var player = webapis.avplay;
+    try {
+      player.open(streamUrl);
+      if (player.setDisplayMethod) {
+        try { player.setDisplayMethod("PLAYER_DISPLAY_MODE_FULL_SCREEN"); } catch (displayError) {}
+      }
+      player.setDisplayRect(0, 0, 1920, 1080);
+      player.setListener({
+        onbufferingstart: function () { setPlayerStatus("Буферизация…"); },
+        onbufferingprogress: function (percent) { setPlayerStatus("Буферизация " + percent + "%"); },
+        onbufferingcomplete: function () { setPlayerStatus("Воспроизведение"); },
+        onstreamcompleted: function () {
+          savePlayerProgress(true);
+          closePlayer();
+          notify("Просмотр завершён");
+        },
+        onerror: function (error) { setPlayerStatus("Ошибка плеера: " + error); },
+        onerrormsg: function (message) { setPlayerStatus("Ошибка: " + message); }
+      });
+      player.prepareAsync(function () {
+        try {
+          if (item.position_seconds > 20 && player.seekTo) {
+            player.seekTo(Math.floor(item.position_seconds * 1000), function () {}, function () {});
+          }
+          player.play();
+          setPlayerStatus("Воспроизведение");
+          startProgressTimer();
+        } catch (error) { setPlayerStatus("Не удалось начать воспроизведение: " + error.message); }
+      }, function (error) {
+        setPlayerStatus("Ошибка подготовки потока: " + error);
+      });
+    } catch (error) {
+      activePlayer = false;
+      modalRoot.innerHTML = "";
+      notify("AVPlay: " + error.message);
+    }
+  }
+
+  function showPlayerUi(status) {
+    modalRoot.innerHTML = "<div class=\"player-screen\"><div class=\"player-top\"><div>" +
+      "<div class=\"player-title\">" + esc(playerItem.title) + "</div><div id=\"player-status\" class=\"player-status\">" + esc(status) + "</div>" +
+      "</div><button class=\"secondary-button focusable\" data-action=\"close-player\">Закрыть ✕</button></div>" +
+      "<div class=\"player-bottom\"><div class=\"player-controls\">" +
+      "<button class=\"focusable\" data-action=\"seek-back\">↶ 10 сек</button>" +
+      "<button class=\"focusable\" data-action=\"toggle-player\">Ⅱ Пауза</button>" +
+      "<button class=\"focusable\" data-action=\"seek-forward\">10 сек ↷</button></div>" +
+      "<div class=\"player-hint\">← / → — перемотка · OK — пауза/продолжить · BACK — закрыть</div></div></div>";
+    focusFirst();
+  }
+
+  function setPlayerStatus(text) {
+    var node = document.getElementById("player-status");
+    if (node) { node.textContent = text; }
+  }
+
+  function startProgressTimer() {
+    if (playerTimer) { clearInterval(playerTimer); }
+    playerTimer = setInterval(function () { savePlayerProgress(false); }, 10000);
+  }
+
+  function savePlayerProgress(watched) {
+    if (!activePlayer || !playerItem || typeof webapis === "undefined" || !webapis.avplay) { return; }
+    var position = 0;
+    var duration = 0;
+    try {
+      position = Math.max(0, webapis.avplay.getCurrentTime() / 1000);
+      duration = Math.max(0, webapis.avplay.getDuration() / 1000);
+    } catch (e) {}
+    api("/api/items/" + playerItem.id + "/progress", {
+      method: "PUT",
+      body: {
+        position_seconds: position,
+        duration_seconds: duration,
+        watched: !!watched || (duration > 0 && position / duration > 0.95)
+      }
+    }).catch(function () {});
+  }
+
+  function closePlayer() {
+    if (!activePlayer) { return; }
+    savePlayerProgress(false);
+    activePlayer = false;
+    if (playerTimer) { clearInterval(playerTimer); playerTimer = null; }
+    try { webapis.avplay.stop(); } catch (e) {}
+    try { webapis.avplay.close(); } catch (e) {}
+    modalRoot.innerHTML = "";
+    if (currentCollection) { openCollection(currentCollection.id); }
+  }
+
+  function playerAction(action) {
+    if (!activePlayer || typeof webapis === "undefined" || !webapis.avplay) { return; }
+    try {
+      if (action === "seek-back") { webapis.avplay.jumpBackward(10000); }
+      if (action === "seek-forward") { webapis.avplay.jumpForward(10000); }
+      if (action === "toggle-player") {
+        if (webapis.avplay.getState() === "PLAYING") { webapis.avplay.pause(); }
+        else { webapis.avplay.play(); }
+      }
+    } catch (error) { setPlayerStatus(error.message); }
+  }
+
+  function navigate(view) {
+    currentView = view;
+    if (view === "settings") { renderSettings(); }
+    else if (view === "collections") { loadCollections(); }
+    else { currentView = "home"; loadHome(); }
+  }
+
+  function handleClick(event) {
+    var button = event.target;
+    while (button && button !== app && !button.getAttribute("data-action")) { button = button.parentNode; }
+    if (!button || button === app) { return; }
+    var action = button.getAttribute("data-action");
+    var id = button.getAttribute("data-id");
+    if (action === "navigate" || action === "home") { navigate(button.getAttribute("data-view") || "home"); }
+    else if (action === "open-collection") { openCollection(parseInt(id, 10)); }
+    else if (action === "create-collection") { createCollectionModal(); }
+    else if (action === "edit-collection") { createCollectionModal(currentCollection); }
+    else if (action === "save-collection") { saveCollection(id); }
+    else if (action === "add-torrent") { addTorrentModal(); }
+    else if (action === "save-item") { saveItem(); }
+    else if (action === "play-item") { playItem(parseInt(id, 10)); }
+    else if (action === "remove-item") { removeItem(parseInt(id, 10)); }
+    else if (action === "back-collections") { navigate("collections"); }
+    else if (action === "close-modal") { closeModal(); }
+    else if (action === "save-settings") { saveSettings(); }
+    else if (action === "close-player") { closePlayer(); }
+    else if (action === "seek-back" || action === "seek-forward" || action === "toggle-player") { playerAction(action); }
+  }
+  app.addEventListener("click", handleClick);
+  modalRoot.addEventListener("click", handleClick);
+
+  function back() {
+    if (activePlayer) { closePlayer(); return; }
+    if (modalRoot.innerHTML) { closeModal(); return; }
+    if (currentView === "detail") { navigate("collections"); return; }
+    if (currentView !== "home") { navigate("home"); return; }
+  }
+
+  function moveFocus(direction) {
+    var root = modalRoot.innerHTML ? modalRoot : app;
+    var nodes = root.querySelectorAll(".focusable");
+    var current = document.activeElement;
+    var origin = current && current.getBoundingClientRect ? current.getBoundingClientRect() : null;
+    if (!origin) { focusFirst(); return; }
+    var ox = origin.left + origin.width / 2;
+    var oy = origin.top + origin.height / 2;
+    var best = null;
+    var bestScore = Infinity;
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node === current || node.disabled || !node.getBoundingClientRect) { continue; }
+      var rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) { continue; }
+      var x = rect.left + rect.width / 2;
+      var y = rect.top + rect.height / 2;
+      var dx = x - ox;
+      var dy = y - oy;
+      var primary = direction === "left" ? -dx : direction === "right" ? dx :
+        direction === "up" ? -dy : dy;
+      var cross = direction === "left" || direction === "right" ? Math.abs(dy) : Math.abs(dx);
+      if (primary <= 2) { continue; }
+      var score = primary + cross * 2.4;
+      if (score < bestScore) { bestScore = score; best = node; }
+    }
+    if (best) { best.focus(); }
+  }
+
+  document.addEventListener("keydown", function (event) {
+    var key = event.keyCode || event.which;
+    if (activePlayer) {
+      if (key === 10009 || key === 27 || key === 8 || key === 413) { event.preventDefault(); closePlayer(); return; }
+      if (key === 37 || key === 412) { event.preventDefault(); playerAction("seek-back"); return; }
+      if (key === 39 || key === 417) { event.preventDefault(); playerAction("seek-forward"); return; }
+      if (key === 13 || key === 32 || key === 10252) { event.preventDefault(); playerAction("toggle-player"); return; }
+      return;
+    }
+    if (key === 10009 || key === 27 || key === 8) { event.preventDefault(); back(); return; }
+    if (key === 37) { event.preventDefault(); moveFocus("left"); }
+    else if (key === 38) { event.preventDefault(); moveFocus("up"); }
+    else if (key === 39) { event.preventDefault(); moveFocus("right"); }
+    else if (key === 40) { event.preventDefault(); moveFocus("down"); }
+    else if (key === 13) {
+      var active = document.activeElement;
+      if (active && active.click) { event.preventDefault(); active.click(); }
+    }
+  });
+
+  try {
+    if (window.tizen && tizen.tvinputdevice) {
+      var keys = ["MediaPlayPause", "MediaStop", "MediaRewind", "MediaFastForward"];
+      for (var k = 0; k < keys.length; k++) {
+        try { tizen.tvinputdevice.registerKey(keys[k]); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+
+  if (!readSetting("torrcatalog_api")) {
+    currentView = "settings";
+    renderSettings();
+    notify("Укажи адрес TorrCatalog на TrueNAS");
+  } else {
+    loadHome();
+  }
+}());

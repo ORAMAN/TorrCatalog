@@ -1,0 +1,41 @@
+# TorrCatalog API (v0.1)
+
+Все пути ниже относятся к серверу TorrCatalog. Ответы JSON. При заполненном CATALOG_API_KEY передавайте X-API-Key в HTTP-заголовке. Для media URL ключ передаётся параметром api_key, поскольку AVPlay не предоставляет произвольные HTTP-заголовки так же, как fetch.
+
+## Состояние и настройки
+
+- GET /api/health — состояние приложения и TorrServer.
+- GET /api/settings — URL TorrServer, признак Basic Auth и необходимость API-ключа.
+- GET /api/torrents — список раздач TorrServer (POST /torrents, action=list).
+- GET /api/torrents/{hash} — сведения о раздаче и список файлов.
+
+## Коллекции
+
+- GET /api/collections — все коллекции с элементами.
+- POST /api/collections — создать коллекцию: title, description, poster_url, kind.
+- GET /api/collections/{id} — коллекция с её элементами.
+- PATCH /api/collections/{id} — изменить title, description, poster_url, kind или sort_order.
+- DELETE /api/collections/{id} — удалить коллекцию и только её записи TorrCatalog.
+
+Типы kind: collection, movie, series.
+
+## Элементы
+
+- POST /api/collections/{id}/items — добавить существующий файл TorrServer: torrent_hash, file_index, title, poster_url.
+- PATCH /api/items/{id} — изменить название, постер или sort_order.
+- DELETE /api/items/{id} — удалить связь из каталога, не удаляя торрент из TorrServer.
+- PUT /api/items/{id}/progress — сохранить position_seconds, duration_seconds и watched.
+
+Индекс файла TorrServer начинается с 1. Сервер проверяет, что указанный индекс присутствует в file_stats раздачи.
+
+## Воспроизведение
+
+GET /api/media/{hash}/{file_index}
+
+Этот endpoint проксирует запрос на TorrServer GET /play/{hash}/{file_index}. Заголовки Range и If-Range передаются дальше, а статус 206 и заголовки Content-Range / Content-Length возвращаются телевизору. TorrServer Basic Auth остаётся на сервере TorrCatalog.
+
+Для защиты потока CATALOG_API_KEY допускается в параметре ?api_key=...; приложение не передаёт пароль TorrServer на телевизор.
+
+## Важные гарантии
+
+TorrCatalog использует только операции чтения TorrServer для каталога и поток /play. Операции add, set, rem, drop, wipe и /viewed не вызываются. Удаление из TorrCatalog не затрагивает исходные раздачи.
