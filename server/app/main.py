@@ -1,7 +1,7 @@
 import hmac
 import os
 import sqlite3
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,20 @@ TORRSERVER_USERNAME = os.getenv("TORRSERVER_USERNAME", "")
 TORRSERVER_PASSWORD = os.getenv("TORRSERVER_PASSWORD", "")
 CATALOG_API_KEY = os.getenv("CATALOG_API_KEY", "")
 
-app = FastAPI(title="TorrCatalog API", version=APP_VERSION)
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    init_db()
+    application.state.http = httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0, connect=8.0),
+        follow_redirects=True,
+    )
+    try:
+        yield
+    finally:
+        await application.state.http.aclose()
+
+
+app = FastAPI(title="TorrCatalog API", version=APP_VERSION, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -86,22 +99,6 @@ def init_db() -> None:
             """
         )
         conn.commit()
-
-
-@app.on_event("startup")
-async def startup() -> None:
-    init_db()
-    app.state.http = httpx.AsyncClient(
-        timeout=httpx.Timeout(30.0, connect=8.0),
-        follow_redirects=True,
-    )
-
-
-@app.on_event("shutdown")
-async def shutdown() -> None:
-    client = getattr(app.state, "http", None)
-    if client is not None:
-        await client.aclose()
 
 
 @app.middleware("http")
@@ -296,7 +293,7 @@ def get_collection(collection_id: int):
 
 @app.patch("/api/collections/{collection_id}")
 def update_collection(collection_id: int, payload: CollectionUpdate):
-    updates = payload.dict(exclude_unset=True)
+    updates = payload.model_dump(exclude_unset=True)
     if not updates:
         return get_collection(collection_id)
     allowed = {"title", "description", "poster_url", "kind", "sort_order"}
