@@ -1,3 +1,4 @@
+import httpx
 from fastapi.testclient import TestClient
 
 from app import main
@@ -361,4 +362,84 @@ def test_batch_add_requires_existing_collection(tmp_path, monkeypatch):
             json={"items": [{"torrent_hash": "a" * 40, "file_index": 1}]},
         )
     assert response.status_code == 404
+
+def test_media_proxy_uses_torrserver_stream_play_url(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "media-proxy.sqlite3")
+    monkeypatch.setattr(main, "TORRSERVER_URL", "http://torrserver.test:8090")
+
+    torrent_hash = "9" * 40
+
+    async def fake_ts_get(request, requested_hash):
+        return {
+            "hash": requested_hash,
+            "file_stats": [
+                {
+                    "id": 1,
+                    "path": "Series/Season 1/Эпизод 01 Pilot.mkv",
+                    "length": 4096,
+                }
+            ],
+        }
+
+    monkeypatch.setattr(main, "ts_get", fake_ts_get)
+
+    class FakeHttpClient:
+        def __init__(self):
+            self.last_request = None
+
+        def build_request(self, method, url, **kwargs):
+            self.last_options = kwargs
+            return httpx.Request(
+                method,
+                url,
+                params=kwargs.get("params"),
+                headers=kwargs.get("headers"),
+            )
+
+        async def send(self, request, stream=False):
+            self.last_request = request
+            return httpx.Response(
+                206,
+                request=request,
+                headers={
+                    "content-type": "video/x-matroska",
+                    "content-length": "4",
+                    "content-range": "bytes 0-3/4096",
+                    "accept-ranges": "bytes",
+                },
+                content=b"DATA",
+            )
+
+    fake_http = FakeHttpClient()
+
+    with TestClient(main.app) as client:
+        collection = client.post(
+            "/api/collections",
+            json={"title": "Series", "kind": "series"},
+        ).json()
+        added = client.post(
+            f"/api/collections/{collection['id']}/items",
+            json={"torrent_hash": torrent_hash, "file_index": 1},
+        )
+        assert added.status_code == 201
+
+        client.app.state.http = fake_http
+        response = client.get(
+            f"/api/media/{torrent_hash}/1",
+            headers={"Range": "bytes=0-3"},
+        )
+
+    assert response.status_code == 206
+    assert response.content == b"DATA"
+    assert response.headers["content-type"] == "video/x-matroska"
+    assert response.headers["content-range"] == "bytes 0-3/4096"
+    assert str(fake_http.last_request.url) == (
+        "http://torrserver.test:8090/stream/"
+        "%D0%AD%D0%BF%D0%B8%D0%B7%D0%BE%D0%B4%2001%20Pilot.mkv"
+        f"?link={torrent_hash}&index=1&play="
+    )
+    assert fake_http.last_request.headers["range"] == "bytes=0-3"
+    assert fake_http.last_options["timeout"].read is None
+
 
