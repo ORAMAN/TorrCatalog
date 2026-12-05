@@ -984,7 +984,7 @@
     }, 90000);
 
     function loadPage(offset) {
-      api("/api/torrents/" + encodeURIComponent(hash) + "/files?offset=" + offset + "&limit=100")
+      api("/api/torrents/" + encodeURIComponent(hash) + "/files?offset=" + offset + "&limit=500")
         .then(function (data) {
           if (requestId !== torrentFileRequestId) { return; }
           if (!data || !Array.isArray(data.files)) {
@@ -1037,6 +1037,9 @@
     var cards = "";
     var available = 0;
     var selectedHere = pickerTorrentSelectionCount(hash);
+    for (var availableIndex = 0; availableIndex < files.length; availableIndex++) {
+      if (!pickerFileExists(hash, files[availableIndex].id)) { available++; }
+    }
 
     for (var i = start; i < end; i++) {
       var file = files[i];
@@ -1044,7 +1047,6 @@
       var exists = pickerFileExists(hash, id);
       var key = pickerKey(hash, id);
       var selected = !!pickerSelectedMedia[key];
-      if (!exists) { available++; }
       var path = file.path || ("Файл " + id);
       var name = pickerFileName(path);
       var folder = pickerFolderName(path);
