@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 
-APP_VERSION = "0.1.2"
+APP_VERSION = "0.1.3"
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 DB_PATH = DATA_DIR / "torrcatalog.sqlite3"
 TORRSERVER_URL = os.getenv("TORRSERVER_URL", "http://127.0.0.1:8090").rstrip("/")
@@ -152,6 +152,49 @@ async def ts_get(request: Request, torrent_hash: str) -> dict[str, Any]:
     return data
 
 
+def torrent_file_stats(torrent: dict[str, Any]) -> list[dict[str, Any]]:
+    """Read TorrServer file metadata using its current and legacy JSON keys."""
+    for key in ("file_stats", "fileStats", "FileStats"):
+        value = torrent.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+async def ts_get_with_files(request: Request, torrent_hash: str) -> dict[str, Any]:
+    """Get torrent metadata, forcing TorrServer to resolve metainfo if needed.
+
+    POST /torrents action=get only returns the current status. For a torrent in
+    the database but not yet active, that status can omit file_stats. The
+    documented /stream?link=<hash>&stat endpoint calls GotInfo() before
+    returning the status, so use it to resolve the file list.
+    """
+    torrent = await ts_get(request, torrent_hash)
+    if torrent_file_stats(torrent):
+        return torrent
+
+    response = await ts_request(
+        request,
+        "GET",
+        "/stream",
+        params={"link": torrent_hash, "stat": ""},
+    )
+    try:
+        resolved = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="TorrServer /stream?stat returned invalid JSON",
+        ) from exc
+
+    if not isinstance(resolved, dict):
+        raise HTTPException(
+            status_code=502,
+            detail="TorrServer /stream?stat returned an unexpected response",
+        )
+    return resolved
+
+
 class CollectionCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2000)
@@ -232,7 +275,7 @@ async def health(request: Request):
         "ok": True,
         "app": "TorrCatalog",
         "version": APP_VERSION,
-        "features": {"torrent_file_pagination": True, "torrent_posters": True},
+        "features": {"torrent_file_pagination": True, "torrent_posters": True, "torrent_file_metadata": True},
         "torrserver": torrserver,
     }
 
@@ -275,7 +318,7 @@ async def list_torrents(request: Request):
 
 @app.get("/api/torrents/{torrent_hash}")
 async def get_torrent(request: Request, torrent_hash: str):
-    return await ts_get(request, torrent_hash)
+    return await ts_get_with_files(request, torrent_hash)
 
 
 @app.get("/api/torrents/{torrent_hash}/files")
@@ -289,8 +332,8 @@ async def list_torrent_files(
         raise HTTPException(status_code=400, detail="offset must be zero or greater")
     limit = max(1, min(limit, 100))
 
-    torrent = await ts_get(request, torrent_hash)
-    raw_files = torrent.get("file_stats") or []
+    torrent = await ts_get_with_files(request, torrent_hash)
+    raw_files = torrent_file_stats(torrent)
     if not isinstance(raw_files, list):
         raise HTTPException(status_code=502, detail="Unexpected TorrServer file list")
 
@@ -408,8 +451,8 @@ async def add_item(collection_id: int, payload: ItemCreate, request: Request):
     if exists is None:
         raise HTTPException(status_code=404, detail="Collection not found")
 
-    torrent = await ts_get(request, payload.torrent_hash)
-    files = torrent.get("file_stats") or []
+    torrent = await ts_get_with_files(request, payload.torrent_hash)
+    files = torrent_file_stats(torrent)
     selected = next(
         (f for f in files if int(f.get("id", -1)) == payload.file_index),
         None,
