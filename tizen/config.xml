@@ -6,8 +6,9 @@
         viewmodes="maximized">
   <name>TorrCatalog</name>
   <content src="index.html"/>
+  <icon src="icon.png"/>
   <description>Movie and series collections for TorrServer</description>
-  <tizen:application id="TorrCat.TorrCatalog" package="TorrCat" required_version="4.0"/>
+  <tizen:application id="TorrCat001.TorrCatalog" package="TorrCat001" required_version="4.0"/>
   <tizen:profile name="tv-samsung"/>
   <tizen:setting screen-orientation="landscape"
                  context-menu="disable"
