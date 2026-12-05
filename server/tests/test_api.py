@@ -432,7 +432,7 @@ def test_media_proxy_uses_torrserver_stream_play_url(tmp_path, monkeypatch):
         client.app.state.http = fake_http
         response = client.get(
             f"/api/media/{torrent_hash}/1",
-            headers={"Range": "bytes=0-3"},
+            headers={"Range": "bytes=0-3", "Origin": "http://tv.local"},
         )
         head = client.head(f"/api/media/{torrent_hash}/1")
 
@@ -441,6 +441,7 @@ def test_media_proxy_uses_torrserver_stream_play_url(tmp_path, monkeypatch):
     assert response.headers["content-type"] == "video/x-matroska"
     assert response.headers["content-range"] == "bytes 0-3/4096"
     assert response.headers["accept-ranges"] == "bytes"
+    assert "Content-Range" in response.headers["access-control-expose-headers"]
     assert str(fake_http.requests[0].url) == (
         "http://torrserver.test:8090/stream/"
         "%D0%AD%D0%BF%D0%B8%D0%B7%D0%BE%D0%B4%2001%20Pilot.mkv"
