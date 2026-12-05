@@ -276,3 +276,89 @@ def test_torrent_files_endpoint_rejects_negative_offset(tmp_path, monkeypatch):
         )
 
     assert response.status_code == 400
+
+
+def test_batch_add_multiple_files_and_torrents_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "batch-items.sqlite3")
+
+    torrent_hash = "f" * 40
+    calls = []
+
+    async def fake_ts_get(request, requested_hash):
+        calls.append(requested_hash)
+        return {
+            "hash": requested_hash,
+            "title": "Example Series",
+            "poster": "https://example.org/series.jpg",
+            "file_stats": [
+                {"id": 1, "path": "Series/Season 1/S01E01.mkv", "length": 1000},
+                {"id": 2, "path": "Series/Season 1/S01E02.mkv", "length": 2000},
+                {"id": 3, "path": "Series/Season 1/readme.txt", "length": 50},
+            ],
+        }
+
+    monkeypatch.setattr(main, "ts_get", fake_ts_get)
+
+    with TestClient(main.app) as client:
+        collection = client.post(
+            "/api/collections",
+            json={"title": "Series", "kind": "series"},
+        ).json()
+
+        response = client.post(
+            f"/api/collections/{collection['id']}/items/batch",
+            json={
+                "items": [
+                    {"torrent_hash": torrent_hash, "file_index": 1, "title": "S01E01"},
+                    {"torrent_hash": torrent_hash, "file_index": 2, "title": "S01E02"},
+                    {"torrent_hash": torrent_hash, "file_index": 1},
+                    {"torrent_hash": torrent_hash, "file_index": 99},
+                ]
+            },
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total_requested"] == 4
+        assert data["total_added"] == 2
+        assert data["total_skipped"] == 2
+        assert [item["title"] for item in data["added"]] == ["S01E01", "S01E02"]
+        assert data["added"][0]["poster_url"] == "https://example.org/series.jpg"
+        assert {item["reason"] for item in data["skipped"]} == {
+            "duplicate_selection", "file_not_found"
+        }
+        assert calls == [torrent_hash]
+
+        repeated = client.post(
+            f"/api/collections/{collection['id']}/items/batch",
+            json={
+                "items": [
+                    {"torrent_hash": torrent_hash, "file_index": 1},
+                    {"torrent_hash": torrent_hash, "file_index": 2},
+                ]
+            },
+        )
+        assert repeated.status_code == 200
+        assert repeated.json()["total_added"] == 0
+        assert repeated.json()["total_skipped"] == 2
+        assert all(
+            item["reason"] == "already_in_collection"
+            for item in repeated.json()["skipped"]
+        )
+
+        refreshed = client.get(f"/api/collections/{collection['id']}").json()
+        assert len(refreshed["items"]) == 2
+
+
+def test_batch_add_requires_existing_collection(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "batch-missing-collection.sqlite3")
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/collections/999/items/batch",
+            json={"items": [{"torrent_hash": "a" * 40, "file_index": 1}]},
+        )
+    assert response.status_code == 404
+
