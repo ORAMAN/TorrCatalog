@@ -265,6 +265,7 @@ async def list_torrents(request: Request):
             "hash": str(info_hash),
             "title": str(title),
             "name": str(item.get("name") or title),
+            "poster_url": str(item.get("poster") or ""),
         })
     return result
 
