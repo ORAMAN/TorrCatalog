@@ -397,6 +397,9 @@ def test_media_proxy_uses_torrserver_stream_play_url(tmp_path, monkeypatch):
                 headers=kwargs.get("headers"),
             )
 
+        async def aclose(self):
+            return None
+
         async def send(self, request, stream=False):
             self.last_request = request
             return httpx.Response(
