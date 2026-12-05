@@ -403,7 +403,7 @@
         onbufferingcomplete: function () { setPlayerStatus("Воспроизведение"); },
         onstreamcompleted: function () {
           savePlayerProgress(true);
-          closePlayer();
+          closePlayer(true);
           notify("Просмотр завершён");
         },
         onerror: function (error) { setPlayerStatus("Ошибка плеера: " + error); },
@@ -468,9 +468,9 @@
     }).catch(function () {});
   }
 
-  function closePlayer() {
+  function closePlayer(progressAlreadySaved) {
     if (!activePlayer) { return; }
-    savePlayerProgress(false);
+    if (!progressAlreadySaved) { savePlayerProgress(false); }
     activePlayer = false;
     if (playerTimer) { clearInterval(playerTimer); playerTimer = null; }
     try { webapis.avplay.stop(); } catch (e) {}
@@ -500,8 +500,8 @@
 
   function handleClick(event) {
     var button = event.target;
-    while (button && button !== app && !button.getAttribute("data-action")) { button = button.parentNode; }
-    if (!button || button === app) { return; }
+    while (button && button !== app && button !== modalRoot && !button.getAttribute("data-action")) { button = button.parentNode; }
+    if (!button || button === app || button === modalRoot) { return; }
     var action = button.getAttribute("data-action");
     var id = button.getAttribute("data-id");
     if (action === "navigate" || action === "home") { navigate(button.getAttribute("data-view") || "home"); }
