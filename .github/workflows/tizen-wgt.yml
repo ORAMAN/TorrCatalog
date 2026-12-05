@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: tizen-wgt-\${{ github.ref }}
+  group: tizen-wgt-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -69,28 +69,28 @@ jobs:
           PY
 
           VERSION="$(python -c 'from xml.etree import ElementTree as E; print(E.parse("tizen/config.xml").getroot().get("version"))')"
-          if [[ "\${GITHUB_REF_TYPE}" == "tag" && "\${GITHUB_REF_NAME}" != "v\${VERSION}" ]]; then
-            echo "Release tag \${GITHUB_REF_NAME} must match tizen/config.xml version v\${VERSION}." >&2
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+            echo "Release tag ${GITHUB_REF_NAME} must match tizen/config.xml version v${VERSION}." >&2
             exit 1
           fi
 
       - name: Create unsigned WGT for Apps2Samsung
         id: package
         env:
-          VERSION: \${{ steps.metadata.outputs.version }}
+          VERSION: ${{ steps.metadata.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          WGT="TorrCatalog-\${VERSION}.wgt"
+          WGT="TorrCatalog-${VERSION}.wgt"
 
           (
             cd tizen
-            zip -X -q -r "$GITHUB_WORKSPACE/\${WGT}" \
+            zip -X -q -r "$GITHUB_WORKSPACE/${WGT}" \
               config.xml index.html icon.png css js
           )
 
-          unzip -t "\${WGT}"
-          python - "\${WGT}" <<'PY'
+          unzip -t "${WGT}"
+          python - "${WGT}" <<'PY'
           import sys
           from zipfile import ZipFile
 
@@ -112,16 +112,16 @@ jobs:
           print(f"Validated {path}")
           PY
 
-          sha256sum "\${WGT}" > "\${WGT}.sha256"
-          echo "wgt=\${WGT}" >> "$GITHUB_OUTPUT"
+          sha256sum "${WGT}" > "${WGT}.sha256"
+          echo "wgt=${WGT}" >> "$GITHUB_OUTPUT"
 
       - name: Upload WGT build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TorrCatalog-\${{ steps.metadata.outputs.version }}-WGT
+          name: TorrCatalog-${{ steps.metadata.outputs.version }}-WGT
           path: |
-            \${{ steps.package.outputs.wgt }}
-            \${{ steps.package.outputs.wgt }}.sha256
+            ${{ steps.package.outputs.wgt }}
+            ${{ steps.package.outputs.wgt }}.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -129,14 +129,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.metadata.outputs.version) }}
-          target_commitish: \${{ github.sha }}
-          name: TorrCatalog v\${{ steps.metadata.outputs.version }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.metadata.outputs.version) }}
+          target_commitish: ${{ github.sha }}
+          name: TorrCatalog v${{ steps.metadata.outputs.version }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            \${{ steps.package.outputs.wgt }}
-            \${{ steps.package.outputs.wgt }}.sha256
+            ${{ steps.package.outputs.wgt }}
+            ${{ steps.package.outputs.wgt }}.sha256
           body: |
             Automatic TorrCatalog build for Samsung Tizen 4.0 and newer.
 
