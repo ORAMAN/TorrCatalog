@@ -232,6 +232,7 @@ async def health(request: Request):
         "ok": True,
         "app": "TorrCatalog",
         "version": APP_VERSION,
+        "features": {"torrent_file_pagination": True},
         "torrserver": torrserver,
     }
 
