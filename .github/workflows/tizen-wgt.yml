@@ -17,9 +17,11 @@ on:
 permissions:
   contents: write
 
+# Give each workflow run its own group. A cancelled GitHub run can
+# temporarily remain marked as in_progress and block the next push when all
+# commits share github.ref as their concurrency key.
 concurrency:
-  group: tizen-wgt-${{ github.ref }}
-  cancel-in-progress: true
+  group: tizen-wgt-${{ github.run_id }}
 
 jobs:
   build:
