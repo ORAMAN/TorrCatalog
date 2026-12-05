@@ -261,12 +261,15 @@ async def list_torrents(request: Request):
         if not info_hash:
             continue
         title = item.get("title") or item.get("name") or str(info_hash)
-        result.append({
+        entry = {
             "hash": str(info_hash),
             "title": str(title),
             "name": str(item.get("name") or title),
-            "poster_url": str(item.get("poster") or ""),
-        })
+        }
+        poster_url = item.get("poster")
+        if poster_url:
+            entry["poster_url"] = str(poster_url)
+        result.append(entry)
     return result
 
 
