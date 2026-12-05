@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 
-APP_VERSION = "0.1.3"
+APP_VERSION = "0.1.4"
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 DB_PATH = DATA_DIR / "torrcatalog.sqlite3"
 TORRSERVER_URL = os.getenv("TORRSERVER_URL", "http://127.0.0.1:8090").rstrip("/")
@@ -215,6 +215,10 @@ class ItemCreate(BaseModel):
     file_index: int = Field(ge=1)
     title: str | None = Field(default=None, max_length=300)
     poster_url: str = Field(default="", max_length=2000)
+
+
+class BatchItemsCreate(BaseModel):
+    items: list[ItemCreate] = Field(min_length=1, max_length=1000)
 
 
 class ItemUpdate(BaseModel):
@@ -487,6 +491,99 @@ async def add_item(collection_id: int, payload: ItemCreate, request: Request):
         result = fetch_collection(conn, collection_id)
         item = next(x for x in result["items"] if x["id"] == cursor.lastrowid)
     return item
+
+
+@app.post("/api/collections/{collection_id}/items/batch")
+async def add_items_batch(collection_id: int, payload: BatchItemsCreate, request: Request):
+    """Add files from one or more TorrServer torrents in a single catalog operation."""
+    with closing(connect_db()) as conn:
+        exists = conn.execute(
+            "SELECT id FROM collections WHERE id = ?", (collection_id,)
+        ).fetchone()
+    if exists is None:
+        raise HTTPException(status_code=404, detail="Collection not found")
+
+    # Resolve each torrent once, even when the request contains many episodes
+    # from the same series. Do not write anything until all metadata is loaded.
+    hashes = list(dict.fromkeys(item.torrent_hash.lower() for item in payload.items))
+    torrent_files: dict[str, dict[int, dict[str, Any]]] = {}
+    torrent_posters: dict[str, str] = {}
+    for torrent_hash in hashes:
+        torrent = await ts_get_with_files(request, torrent_hash)
+        torrent_files[torrent_hash] = {
+            int(file.get("id", -1)): file
+            for file in torrent_file_stats(torrent)
+            if file.get("id") is not None
+        }
+        torrent_posters[torrent_hash] = str(torrent.get("poster") or "")
+
+    added_keys: list[tuple[str, int]] = []
+    skipped: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    now = utc_now()
+
+    with closing(connect_db()) as conn:
+        for item in payload.items:
+            torrent_hash = item.torrent_hash.lower()
+            key = (torrent_hash, item.file_index)
+            if key in seen:
+                skipped.append({
+                    "torrent_hash": torrent_hash,
+                    "file_index": item.file_index,
+                    "reason": "duplicate_selection",
+                })
+                continue
+            seen.add(key)
+
+            selected = torrent_files.get(torrent_hash, {}).get(item.file_index)
+            if selected is None:
+                skipped.append({
+                    "torrent_hash": torrent_hash,
+                    "file_index": item.file_index,
+                    "reason": "file_not_found",
+                })
+                continue
+
+            file_path = str(selected.get("path") or "")
+            default_title = file_path.replace("\\", "/").rsplit("/", 1)[-1] or "Video"
+            title = (item.title or default_title).strip() or default_title
+            poster_url = item.poster_url or torrent_posters.get(torrent_hash, "")
+
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO items
+                    (collection_id, torrent_hash, file_index, title, file_path, poster_url, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    collection_id, torrent_hash, item.file_index,
+                    title, file_path, poster_url, now,
+                ),
+            )
+            if cursor.rowcount:
+                added_keys.append(key)
+            else:
+                skipped.append({
+                    "torrent_hash": torrent_hash,
+                    "file_index": item.file_index,
+                    "reason": "already_in_collection",
+                })
+        conn.commit()
+
+        collection = fetch_collection(conn, collection_id)
+        added_lookup = {
+            (entry["torrent_hash"], entry["file_index"]): entry
+            for entry in collection["items"]
+        }
+        added = [added_lookup[key] for key in added_keys if key in added_lookup]
+
+    return {
+        "total_requested": len(payload.items),
+        "total_added": len(added),
+        "total_skipped": len(skipped),
+        "added": added,
+        "skipped": skipped,
+    }
 
 
 @app.patch("/api/items/{item_id}")
