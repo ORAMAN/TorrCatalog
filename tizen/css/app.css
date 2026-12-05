@@ -534,3 +534,13 @@ button:disabled {
   .poster { height: 225px; }
   .card-grid { gap: 18px; }
 }
+
+
+/* Remote-friendly poster picker for Tizen 4.0 */
+.torrent-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; max-height:360px; overflow:hidden; }
+.torrent-option { position:relative; display:flex; align-items:center; min-width:0; height:66px; padding:5px 34px 5px 6px; gap:10px; border:1px solid rgba(154,171,207,.18); border-radius:9px; background:rgba(23,31,51,.78); text-align:left; font-size:13px; }
+.torrent-option:focus,.torrent-option.selected { outline:2px solid #a99aff; outline-offset:1px; background:rgba(78,74,145,.62); border-color:#a99aff; }
+.torrent-poster { flex:0 0 43px; width:43px; height:56px; border-radius:5px; background-color:#27314c; background-size:cover; background-position:center; }
+.torrent-poster-empty { display:flex; align-items:center; justify-content:center; color:rgba(255,255,255,.8); font-size:24px; font-weight:bold; }
+.torrent-option-title { display:-webkit-box; min-width:0; overflow:hidden; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.25; }
+.torrent-selected-mark { position:absolute; right:9px; top:50%; margin-top:-10px; color:#9ff2c5; font-size:18px; font-weight:bold; }
