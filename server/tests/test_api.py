@@ -143,3 +143,59 @@ def test_torrserver_list_is_slimmed_for_tv_picker(tmp_path, monkeypatch):
             "name": "matrix.torrent",
         }
     ]
+
+
+def test_torrent_files_endpoint_returns_only_one_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "torrent-files.sqlite3")
+
+    async def fake_ts_get(request, torrent_hash):
+        return {
+            "hash": torrent_hash,
+            "title": "Big archive",
+            "file_stats": [
+                {"id": 1, "path": "Film/film-1.mkv", "length": 100},
+                {"id": 2, "path": "Film/readme.txt", "length": 10},
+                {"id": 3, "path": "Film/film-2.mp4", "length": 200},
+                {"id": 4, "path": "Film/film-3.avi", "length": 300},
+            ],
+        }
+
+    monkeypatch.setattr(main, "ts_get", fake_ts_get)
+    torrent_hash = "b" * 40
+
+    with TestClient(main.app) as client:
+        response = client.get(
+            f"/api/torrents/{torrent_hash}/files",
+            params={"offset": 1, "limit": 1},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "hash": torrent_hash,
+        "title": "Big archive",
+        "total": 3,
+        "offset": 1,
+        "limit": 1,
+        "files": [
+            {"id": 3, "path": "Film/film-2.mp4", "length": 200}
+        ],
+    }
+
+
+def test_torrent_files_endpoint_rejects_negative_offset(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "torrent-files-invalid.sqlite3")
+
+    async def fake_ts_get(request, torrent_hash):
+        return {"hash": torrent_hash, "file_stats": []}
+
+    monkeypatch.setattr(main, "ts_get", fake_ts_get)
+
+    with TestClient(main.app) as client:
+        response = client.get(
+            f"/api/torrents/{'c' * 40}/files",
+            params={"offset": -1},
+        )
+
+    assert response.status_code == 400
