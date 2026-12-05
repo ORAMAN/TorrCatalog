@@ -122,6 +122,7 @@ def test_torrserver_list_is_slimmed_for_tv_picker(tmp_path, monkeypatch):
                 "hash": "a" * 40,
                 "title": "The Matrix",
                 "name": "matrix.torrent",
+                "poster": "https://example.org/matrix.jpg",
                 "stat": 3,
                 "stat_string": "Preload",
                 "large_internal_metadata": "x" * 10000,
@@ -141,6 +142,7 @@ def test_torrserver_list_is_slimmed_for_tv_picker(tmp_path, monkeypatch):
             "hash": "a" * 40,
             "title": "The Matrix",
             "name": "matrix.torrent",
+            "poster_url": "https://example.org/matrix.jpg",
         }
     ]
 
