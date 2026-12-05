@@ -196,12 +196,16 @@
         "<div class=\"item-path\">" + esc(item.file_path || ("Файл " + item.file_index)) +
         (item.watched ? " · Просмотрено" : "") + "</div>" +
         "<div class=\"item-progress\"><span style=\"width:" + pct + "%\"></span></div></div></button>" +
-        "<button class=\"danger-button focusable item-remove\" data-action=\"remove-item\" data-id=\"" + item.id + "\">×</button></div>";
+        "<div class=\"item-actions\">" +
+        "<button class=\"order-button focusable\" data-action=\"move-item\" data-id=\"" + item.id + "\" data-direction=\"up\" aria-label=\"Выше\">↑</button>" +
+        "<button class=\"order-button focusable\" data-action=\"move-item\" data-id=\"" + item.id + "\" data-direction=\"down\" aria-label=\"Ниже\">↓</button>" +
+        "<button class=\"danger-button focusable item-remove\" data-action=\"remove-item\" data-id=\"" + item.id + "\">×</button></div></div>";
     }
     var content = "<div class=\"page-heading\"><div><h1 class=\"page-title\">" + esc(c.title) + "</h1>" +
       "<div class=\"page-description\">" + esc(c.description || "Коллекция") + " · " + c.items.length + " видео</div></div>" +
       "<div class=\"action-row\"><button class=\"secondary-button focusable\" data-action=\"edit-collection\">Изменить</button>" +
       "<button class=\"primary-button focusable\" data-action=\"add-torrent\">＋ Добавить видео</button>" +
+      "<button class=\"danger-button focusable\" data-action=\"delete-collection\">Удалить</button>" +
       "<button class=\"secondary-button focusable\" data-action=\"back-collections\">← Назад</button></div></div>" +
       "<div class=\"detail-layout\"><div class=\"detail-poster\"" + posterStyle(c.poster_url) + "></div>" +
       "<div class=\"detail-info\"><div class=\"item-list\">" +
@@ -350,6 +354,41 @@
       closeModal();
       notify("Видео добавлено в коллекцию");
       openCollection(currentCollection.id);
+    }).catch(function (error) { notify(error.message); });
+  }
+
+  function reorderItem(id, direction) {
+    if (!currentCollection) { return; }
+    var items = currentCollection.items.slice(0);
+    var index = -1;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].id === id) { index = i; break; }
+    }
+    if (index < 0) { return; }
+    var target = direction === "up" ? index - 1 : index + 1;
+    if (target < 0 || target >= items.length) { return; }
+    var temp = items[index];
+    items[index] = items[target];
+    items[target] = temp;
+    var requests = [];
+    for (var j = 0; j < items.length; j++) {
+      requests.push(api("/api/items/" + items[j].id, {
+        method: "PATCH", body: { sort_order: (j + 1) * 10 }
+      }));
+    }
+    Promise.all(requests).then(function () {
+      openCollection(currentCollection.id);
+    }).catch(function (error) { notify("Не удалось изменить порядок: " + error.message); });
+  }
+
+  function deleteCollection() {
+    if (!currentCollection) { return; }
+    var id = currentCollection.id;
+    if (!window.confirm("Удалить коллекцию из TorrCatalog? Исходные раздачи в TorrServer не будут затронуты.")) { return; }
+    api("/api/collections/" + id, { method: "DELETE" }).then(function () {
+      currentCollection = null;
+      notify("Коллекция удалена из каталога");
+      loadHome();
     }).catch(function (error) { notify(error.message); });
   }
 
@@ -513,6 +552,8 @@
     else if (action === "save-item") { saveItem(); }
     else if (action === "play-item") { playItem(parseInt(id, 10)); }
     else if (action === "remove-item") { removeItem(parseInt(id, 10)); }
+    else if (action === "move-item") { reorderItem(parseInt(id, 10), button.getAttribute("data-direction")); }
+    else if (action === "delete-collection") { deleteCollection(); }
     else if (action === "back-collections") { navigate("collections"); }
     else if (action === "close-modal") { closeModal(); }
     else if (action === "save-settings") { saveSettings(); }
