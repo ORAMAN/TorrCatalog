@@ -387,6 +387,7 @@ def test_media_proxy_uses_torrserver_stream_play_url(tmp_path, monkeypatch):
     class FakeHttpClient:
         def __init__(self):
             self.last_request = None
+            self.requests = []
 
         def build_request(self, method, url, **kwargs):
             self.last_options = kwargs
@@ -402,6 +403,7 @@ def test_media_proxy_uses_torrserver_stream_play_url(tmp_path, monkeypatch):
 
         async def send(self, request, stream=False):
             self.last_request = request
+            self.requests.append(request)
             return httpx.Response(
                 206,
                 request=request,
@@ -432,17 +434,26 @@ def test_media_proxy_uses_torrserver_stream_play_url(tmp_path, monkeypatch):
             f"/api/media/{torrent_hash}/1",
             headers={"Range": "bytes=0-3"},
         )
+        head = client.head(f"/api/media/{torrent_hash}/1")
 
     assert response.status_code == 206
     assert response.content == b"DATA"
     assert response.headers["content-type"] == "video/x-matroska"
     assert response.headers["content-range"] == "bytes 0-3/4096"
-    assert str(fake_http.last_request.url) == (
+    assert response.headers["accept-ranges"] == "bytes"
+    assert str(fake_http.requests[0].url) == (
         "http://torrserver.test:8090/stream/"
         "%D0%AD%D0%BF%D0%B8%D0%B7%D0%BE%D0%B4%2001%20Pilot.mkv"
         f"?link={torrent_hash}&index=1&play="
     )
-    assert fake_http.last_request.headers["range"] == "bytes=0-3"
+    assert fake_http.requests[0].method == "GET"
+    assert fake_http.requests[0].headers["range"] == "bytes=0-3"
+    assert fake_http.requests[0].headers["accept-encoding"] == "identity"
+    assert fake_http.requests[1].method == "HEAD"
+    assert head.status_code == 206
+    assert head.content == b""
+    assert head.headers["content-length"] == "4"
+    assert head.headers["accept-ranges"] == "bytes"
     assert fake_http.last_options["timeout"].read is None
 
 
