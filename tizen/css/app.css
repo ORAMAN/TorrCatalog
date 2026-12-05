@@ -421,6 +421,27 @@ button:focus, input:focus, select:focus {
   font-size: 15px;
   margin-bottom: 20px;
 }
+.picker-paging {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+.picker-paging .secondary-button {
+  min-height: 42px;
+  padding: 0 16px;
+  font-size: 15px;
+}
+.picker-page-label {
+  color: #aeb9d0;
+  font-size: 14px;
+  text-align: center;
+  flex: 1;
+}
+button:disabled {
+  opacity: .35;
+}
 .modal-actions {
   margin-top: 24px;
   display: flex;
