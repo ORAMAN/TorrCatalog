@@ -599,6 +599,46 @@
     if (best) { best.focus(); }
   }
 
+  function focusAction(action) {
+    var root = modalRoot.innerHTML ? modalRoot : app;
+    var node = root.querySelector('[data-action="' + action + '"]');
+    if (node && node.focus) { node.focus(); }
+  }
+
+  function handleFormKey(event, key) {
+    var active = document.activeElement;
+    var tag = active && active.tagName ? active.tagName.toLowerCase() : "";
+    if (tag !== "input" && tag !== "textarea" && tag !== "select") { return false; }
+
+    // Samsung TV IME uses 65376 (Done) and 65385 (Cancel).
+    // Blur the editor so the native keyboard closes and its value is committed.
+    // Do not call preventDefault() for keydown on form controls: Samsung documents
+    // that this blocks normal text insertion/deletion in input elements.
+    if (tag !== "select" && key === 65376) {
+      active.blur();
+      focusAction("save-collection");
+      if (!document.activeElement || document.activeElement === document.body) {
+        focusAction("save-item");
+      }
+      if (!document.activeElement || document.activeElement === document.body) {
+        focusAction("save-settings");
+      }
+      return true;
+    }
+
+    if (tag !== "select" && (key === 65385 || key === 10009 || key === 27 || key === 8)) {
+      active.blur();
+      focusAction("close-modal");
+      if (!document.activeElement || document.activeElement === document.body) {
+        focusAction("home");
+      }
+      return true;
+    }
+
+    // Leave arrows, Enter and editing keys to the TV's native IME/browser.
+    return true;
+  }
+
   document.addEventListener("keydown", function (event) {
     var key = event.keyCode || event.which;
     if (activePlayer) {
@@ -608,6 +648,7 @@
       if (key === 13 || key === 32 || key === 10252) { event.preventDefault(); playerAction("toggle-player"); return; }
       return;
     }
+    if (handleFormKey(event, key)) { return; }
     if (key === 10009 || key === 27 || key === 8) { event.preventDefault(); back(); return; }
     if (key === 37) { event.preventDefault(); moveFocus("left"); }
     else if (key === 38) { event.preventDefault(); moveFocus("up"); }
