@@ -139,7 +139,23 @@ async def ts_list(request: Request) -> list[dict[str, Any]]:
     data = response.json()
     if not isinstance(data, list):
         raise HTTPException(status_code=502, detail="Unexpected TorrServer torrent list")
-    return data
+
+    # The TV picker only needs the Info Hash and a display label. TorrServer
+    # list entries may contain much more metadata; do not send it to the TV.
+    result: list[dict[str, Any]] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        info_hash = item.get("hash") or item.get("info_hash")
+        if not info_hash:
+            continue
+        title = item.get("title") or item.get("name") or str(info_hash)
+        result.append({
+            "hash": str(info_hash),
+            "title": str(title),
+            "name": str(item.get("name") or title),
+        })
+    return result
 
 
 async def ts_get(request: Request, torrent_hash: str) -> dict[str, Any]:
