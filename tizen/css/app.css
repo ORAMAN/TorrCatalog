@@ -942,3 +942,22 @@ button:disabled {
   .file-card-grid { gap: 8px; }
   .file-card { padding: 8px 10px; }
 }
+
+
+.player-diagnostic {
+  position: absolute;
+  top: 118px;
+  left: 58px;
+  right: 58px;
+  max-height: 150px;
+  overflow: hidden;
+  padding: 12px 16px;
+  color: #e4eaf8;
+  background: rgba(5, 10, 20, .76);
+  border: 1px solid rgba(169, 154, 255, .28);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  word-wrap: break-word;
+  white-space: normal;
+}
