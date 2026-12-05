@@ -388,16 +388,37 @@
     selectedTorrentHash = hash;
     fileSelect.innerHTML = "<option value=\"\">Загрузка файлов…</option>";
 
+    var settled = false;
+    var timeoutId = window.setTimeout(function () {
+      if (settled) { return; }
+      settled = true;
+      var currentSelect = document.getElementById("torrent-select");
+      var currentFiles = document.getElementById("file-select");
+      if (currentSelect && currentFiles && currentSelect.value === hash) {
+        currentFiles.innerHTML = "<option value=\"\">Истекло время ожидания списка файлов</option>";
+        notify("TorrCatalog не получил сведения о файлах за 25 секунд.");
+      }
+    }, 25000);
+
     api("/api/torrents/" + encodeURIComponent(hash)).then(function (torrent) {
-      if (!document.getElementById("torrent-select") ||
-          document.getElementById("torrent-select").value !== hash) { return; }
+      if (settled) { return; }
+      settled = true;
+      window.clearTimeout(timeoutId);
+      var currentSelect = document.getElementById("torrent-select");
+      if (!currentSelect || currentSelect.value !== hash) { return; }
       torrentFiles = videoFiles(torrent);
       torrentFilePage = 0;
       renderTorrentFileOptions();
     }).catch(function (error) {
-      var current = document.getElementById("file-select");
-      if (current) { current.innerHTML = "<option value=\"\">Ошибка загрузки файлов</option>"; }
-      notify("Не удалось получить файлы раздачи: " + error.message);
+      if (settled) { return; }
+      settled = true;
+      window.clearTimeout(timeoutId);
+      var currentSelect = document.getElementById("torrent-select");
+      var currentFiles = document.getElementById("file-select");
+      if (currentSelect && currentFiles && currentSelect.value === hash) {
+        currentFiles.innerHTML = "<option value=\"\">Ошибка загрузки файлов</option>";
+        notify("Не удалось получить файлы раздачи: " + error.message);
+      }
     });
   }
 
