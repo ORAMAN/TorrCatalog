@@ -25,6 +25,7 @@
 ## Элементы
 
 - POST /api/collections/{id}/items — добавить существующий файл TorrServer: torrent_hash, file_index, title, poster_url.
+- POST /api/collections/{id}/items/batch — пакетно добавить до 1000 файлов из одной или нескольких раздач. Тело: `{ "items": [{ "torrent_hash": "...", "file_index": 1, "title": "...", "poster_url": "..." }] }`. TorrCatalog загружает метаданные каждой раздачи один раз, добавляет все найденные файлы и возвращает массивы `added` и `skipped`; повторы и уже добавленные файлы пропускаются без отмены всей операции.
 - PATCH /api/items/{id} — изменить название, постер или sort_order.
 - DELETE /api/items/{id} — удалить связь из каталога, не удаляя торрент из TorrServer.
 - PUT /api/items/{id}/progress — сохранить position_seconds, duration_seconds и watched.
