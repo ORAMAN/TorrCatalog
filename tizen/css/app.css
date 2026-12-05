@@ -288,12 +288,25 @@ button:focus, input:focus, select:focus {
   border-color: #a99aff;
   background: rgba(71, 67, 127, .48);
 }
-.item-remove {
+.item-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 48px;
+}
+.order-button, .item-remove {
   width: 48px;
   min-width: 48px;
-  min-height: 48px;
+  height: 29px;
+  min-height: 29px;
   padding: 0;
-  font-size: 25px;
+  border-radius: 8px;
+  font-size: 18px;
+}
+.item-remove {
+  height: 30px;
+  min-height: 30px;
+  font-size: 21px;
 }
 .item-thumb {
   flex: 0 0 58px;
