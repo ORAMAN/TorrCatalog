@@ -1392,4 +1392,41 @@
   } else {
     loadHome();
   }
+
+  /* Final overrides: declared after the legacy handlers so TV BACK uses the picker stack. */
+  function back() {
+    if (activePlayer) { closePlayer(); return; }
+    if (modalRoot.innerHTML) {
+      if (pickerMode === "files") { backToTorrentPicker(); }
+      else { closeModal(); }
+      return;
+    }
+    if (currentView === "detail") { navigate("collections"); return; }
+    if (currentView !== "home") { navigate("home"); return; }
+  }
+
+  function handleFormKey(event, key) {
+    var active = document.activeElement;
+    var tag = active && active.tagName ? active.tagName.toLowerCase() : "";
+    if (tag !== "input" && tag !== "textarea" && tag !== "select") { return false; }
+    if (tag !== "select" && key === 65376) {
+      active.blur();
+      if (!focusAction("save-item") && !focusAction("save-collection")) {
+        focusAction("save-settings");
+      }
+      return true;
+    }
+    if (key === 65385 || key === 10009 || key === 27 || key === 8) {
+      active.blur();
+      back();
+      return true;
+    }
+    if (tag !== "select" && (key === 38 || key === 40)) {
+      event.preventDefault();
+      moveFocus(key === 38 ? "up" : "down");
+      return true;
+    }
+    return true;
+  }
+
 }());
