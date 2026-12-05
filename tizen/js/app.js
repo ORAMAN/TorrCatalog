@@ -3,7 +3,7 @@
   "use strict";
 
   var DEFAULT_API = "http://192.168.1.180:8091";
-  var APP_VERSION = "0.2.1";
+  var APP_VERSION = "0.2.2";
   var app = document.getElementById("app");
   var modalRoot = document.getElementById("modal-root");
   var apiBase = readSetting("torrcatalog_api") || DEFAULT_API;
@@ -912,7 +912,7 @@
     pickerFocus('[data-action="retry-add-torrent"]');
   }
 
-  function renderTorrentPicker() {
+  function renderTorrentPicker(focusHash) {
     pickerMode = "torrents";
     var start = pickerTorrentPage * pickerTorrentPageSize;
     var end = Math.min(start + pickerTorrentPageSize, torrents.length);
