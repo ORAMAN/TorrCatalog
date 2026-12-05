@@ -9,6 +9,7 @@
   var apiKey = readSetting("torrcatalog_key") || "";
   var collections = [];
   var torrents = [];
+  var torrentListRequestId = 0;
   var currentCollection = null;
   var currentView = "home";
   var activePlayer = false;
@@ -233,7 +234,7 @@
     focusFirst();
   }
 
-  function closeModal() { modalRoot.innerHTML = ""; }
+  function closeModal() { torrentListRequestId++; modalRoot.innerHTML = ""; }
 
   function createCollectionModal(collection) {
     collection = collection || {};
@@ -266,21 +267,54 @@
     return result.length ? result : files;
   }
 
+  function showTorrentListError(message) {
+    openModal("<div class=\"modal-title\">Не удалось получить список раздач</div>" +
+      "<div class=\"modal-description\">" + esc(message) + "</div>" +
+      "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button>" +
+      "<button class=\"primary-button focusable\" data-action=\"retry-add-torrent\">Повторить</button></div>");
+  }
+
   function addTorrentModal() {
+    var requestId = ++torrentListRequestId;
+    openModal("<div class=\"modal-title\">Добавить видео из TorrServer</div>" +
+      "<div class=\"modal-description\" id=\"torrent-list-status\">Получаем список раздач…</div>" +
+      "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Отмена</button></div>");
+
+    var timeoutId = window.setTimeout(function () {
+      if (requestId !== torrentListRequestId) { return; }
+      showTorrentListError("Сервер TorrCatalog не вернул список за 25 секунд. Проверь адрес /api/torrents и доступность TorrServer.");
+    }, 25000);
+
     api("/api/torrents").then(function (data) {
-      torrents = data || [];
+      if (requestId !== torrentListRequestId) { return; }
+      window.clearTimeout(timeoutId);
+
+      if (data && !Array.isArray(data) && Array.isArray(data.torrents)) {
+        data = data.torrents;
+      }
+      if (!Array.isArray(data)) {
+        throw new Error("API вернул неожиданный формат списка раздач.");
+      }
+
+      torrents = data.filter(function (item) {
+        return item && item.hash;
+      });
+
       if (!torrents.length) {
-        openModal("<div class=\"modal-title\">Нет раздач TorrServer</div><div class=\"modal-description\">Сначала добавь торрент в TorrServer.</div>" +
-          "<div class=\"modal-actions\"><button class=\"primary-button focusable\" data-action=\"close-modal\">Понятно</button></div>");
+        openModal("<div class=\"modal-title\">Нет доступных раздач TorrServer</div>" +
+          "<div class=\"modal-description\">TorrServer подключён, но список раздач пуст или не содержит Info Hash.</div>" +
+          "<div class=\"modal-actions\"><button class=\"secondary-button focusable\" data-action=\"close-modal\">Закрыть</button>" +
+          "<button class=\"primary-button focusable\" data-action=\"retry-add-torrent\">Обновить</button></div>");
         return;
       }
+
       var options = "";
       for (var i = 0; i < torrents.length; i++) {
         var t = torrents[i];
         options += "<option value=\"" + esc(t.hash) + "\">" + esc(t.title || t.name || t.hash) + "</option>";
       }
       openModal("<div class=\"modal-title\">Добавить видео из TorrServer</div>" +
-        "<div class=\"modal-description\">Выбери существующую раздачу и видеофайл. TorrServer не будет изменён.</div>" +
+        "<div class=\"modal-description\">Найдено раздач: " + torrents.length + ". Выбери раздачу и видеофайл.</div>" +
         "<label class=\"field-label\" for=\"torrent-select\">Раздача</label>" +
         "<select class=\"select-field focusable\" id=\"torrent-select\">" + options + "</select>" +
         "<label class=\"field-label\" for=\"file-select\">Видео внутри раздачи</label>" +
@@ -291,7 +325,11 @@
         "<button class=\"primary-button focusable\" data-action=\"save-item\">Добавить в коллекцию</button></div>");
       document.getElementById("torrent-select").addEventListener("change", loadTorrentFiles);
       loadTorrentFiles();
-    }).catch(function (error) { notify(error.message); });
+    }).catch(function (error) {
+      if (requestId !== torrentListRequestId) { return; }
+      window.clearTimeout(timeoutId);
+      showTorrentListError(error && error.message ? error.message : String(error));
+    });
   }
 
   function loadTorrentFiles() {
@@ -548,7 +586,7 @@
     else if (action === "create-collection") { createCollectionModal(); }
     else if (action === "edit-collection") { createCollectionModal(currentCollection); }
     else if (action === "save-collection") { saveCollection(id); }
-    else if (action === "add-torrent") { addTorrentModal(); }
+    else if (action === "add-torrent" || action === "retry-add-torrent") { addTorrentModal(); }
     else if (action === "save-item") { saveItem(); }
     else if (action === "play-item") { playItem(parseInt(id, 10)); }
     else if (action === "remove-item") { removeItem(parseInt(id, 10)); }
