@@ -36,7 +36,7 @@
 
 GET /api/media/{hash}/{file_index}
 
-Этот endpoint проверяет наличие файла в коллекции и проксирует поток на TorrServer по штатной для Lampa ссылке GET /stream/{имя_файла}?link={hash}&index={file_index}&play. Имя файла берётся из file_path в базе TorrCatalog. Заголовки Range и If-Range передаются дальше, а статусы 200/206 и заголовки Content-Range / Content-Length возвращаются телевизору. Для ожидания запуска торрента у прокси отключён read timeout; connect timeout остаётся 8 секунд. TorrServer Basic Auth остаётся на сервере TorrCatalog.
+Этот endpoint проверяет наличие файла в коллекции и проксирует поток на TorrServer по штатной для Lampa ссылке GET /stream/{имя_файла}?link={hash}&index={file_index}&play. Имя файла берётся из file_path в базе TorrCatalog. Заголовки Range и If-Range передаются дальше, а статусы 200/206 и заголовки Content-Range / Content-Length возвращаются телевизору. Для ожидания запуска торрента у прокси отключён read timeout; connect timeout остаётся 8 секунд. Endpoint принимает GET и HEAD: HEAD возвращает метаданные без тела. Прокси принудительно использует Accept-Encoding: identity и сообщает Accept-Ranges: bytes, поскольку TorrServer обслуживает файл через Go http.ServeContent. TorrServer Basic Auth остаётся на сервере TorrCatalog.
 
 Для защиты потока CATALOG_API_KEY допускается в параметре ?api_key=...; приложение не передаёт пароль TorrServer на телевизор.
 
