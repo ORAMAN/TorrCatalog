@@ -3,7 +3,7 @@
   "use strict";
 
   var DEFAULT_API = "http://192.168.1.180:8091";
-  var APP_VERSION = "0.1.5";
+  var APP_VERSION = "0.1.6";
   var app = document.getElementById("app");
   var modalRoot = document.getElementById("modal-root");
   var apiBase = readSetting("torrcatalog_api") || DEFAULT_API;
