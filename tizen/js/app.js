@@ -772,7 +772,11 @@
   function focusAction(action) {
     var root = modalRoot.innerHTML ? modalRoot : app;
     var node = root.querySelector('[data-action="' + action + '"]');
-    if (node && node.focus) { node.focus(); }
+    if (node && node.focus) {
+      node.focus();
+      return true;
+    }
+    return false;
   }
 
   function handleFormKey(event, key) {
@@ -786,11 +790,8 @@
     // that this blocks normal text insertion/deletion in input elements.
     if (tag !== "select" && key === 65376) {
       active.blur();
-      focusAction("save-collection");
-      if (!document.activeElement || document.activeElement === document.body) {
-        focusAction("save-item");
-      }
-      if (!document.activeElement || document.activeElement === document.body) {
+      // The current modal decides which save action is appropriate.
+      if (!focusAction("save-item") && !focusAction("save-collection")) {
         focusAction("save-settings");
       }
       return true;
