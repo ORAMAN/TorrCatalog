@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.1"
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 DB_PATH = DATA_DIR / "torrcatalog.sqlite3"
 TORRSERVER_URL = os.getenv("TORRSERVER_URL", "http://127.0.0.1:8090").rstrip("/")
@@ -271,6 +271,62 @@ async def list_torrents(request: Request):
 @app.get("/api/torrents/{torrent_hash}")
 async def get_torrent(request: Request, torrent_hash: str):
     return await ts_get(request, torrent_hash)
+
+
+@app.get("/api/torrents/{torrent_hash}/files")
+async def list_torrent_files(
+    request: Request,
+    torrent_hash: str,
+    offset: int = 0,
+    limit: int = 25,
+):
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be zero or greater")
+    limit = max(1, min(limit, 100))
+
+    torrent = await ts_get(request, torrent_hash)
+    raw_files = torrent.get("file_stats") or []
+    if not isinstance(raw_files, list):
+        raise HTTPException(status_code=502, detail="Unexpected TorrServer file list")
+
+    video_extensions = {
+        ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts",
+        ".webm", ".mpg", ".mpeg", ".wmv", ".m2ts", ".mts",
+    }
+    normalized = []
+    all_files = []
+    for item in raw_files:
+        if not isinstance(item, dict):
+            continue
+        file_id = item.get("id")
+        file_path = str(item.get("path") or "")
+        if file_id is None:
+            continue
+        entry = {
+            "id": int(file_id),
+            "path": file_path,
+            "length": int(item.get("length") or 0),
+        }
+        all_files.append(entry)
+        suffix = "." + file_path.rsplit(".", 1)[-1].lower() if "." in file_path else ""
+        if suffix in video_extensions:
+            normalized.append(entry)
+
+    # Preserve the old client behavior: if extension detection finds no media,
+    # allow browsing the file list instead of making the torrent unusable.
+    if not normalized:
+        normalized = all_files
+
+    total = len(normalized)
+    page = normalized[offset:offset + limit]
+    return {
+        "hash": torrent_hash,
+        "title": str(torrent.get("title") or torrent.get("name") or torrent_hash),
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "files": page,
+    }
 
 
 @app.get("/api/collections")
