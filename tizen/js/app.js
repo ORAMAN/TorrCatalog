@@ -332,7 +332,7 @@
     });
   }
 
-  function renderTorrentPicker() {
+  function renderTorrentPicker(focusHash) {
     var start = torrentPage * torrentPageSize, end = Math.min(start + torrentPageSize, torrents.length), cards = "";
     if (!selectedTorrentHash && torrents.length) { selectedTorrentHash = torrents[start].hash; }
     for (var i = start; i < end; i++) {
@@ -939,7 +939,8 @@
     pickerFrame(pickerHeader("Выбери раздачу. Отметки из разных раздач сохраняются — можно собрать одну коллекцию из нескольких источников.", false) +
       '<div class="picker-section-title">Раздачи TorrServer <span>' + torrents.length + '</span></div>' +
       '<div class="torrent-card-grid">' + cards + '</div>' + paging);
-    pickerFocus(".torrent-card");
+    if (focusHash) { pickerFocus('.torrent-card[data-hash="' + String(focusHash) + '"]'); }
+    else { pickerFocus(".torrent-card"); }
   }
 
   function selectTorrent(hash) {
@@ -1026,7 +1027,7 @@
     pickerFocus('[data-action="retry-files"]');
   }
 
-  function renderFilePicker() {
+  function renderFilePicker(focusFileId) {
     if (!pickerCurrentTorrent) { renderTorrentPicker(); return; }
     pickerMode = "files";
     var hash = pickerCurrentTorrent.hash;
@@ -1083,7 +1084,9 @@
 
     pickerFrame(pickerHeader("«" + title + "» · можно отметить отдельные серии или выбрать все видео сразу", true) +
       controls + (files.length ? '<div class="file-card-grid">' + cards + '</div>' : empty) + paging);
-    pickerFocus(".file-card:not([disabled])");
+    if (focusFileId !== undefined && focusFileId !== null) {
+      pickerFocus('.file-card[data-id="' + Number(focusFileId) + '"]');
+    } else { pickerFocus(".file-card:not([disabled])"); }
   }
 
   function togglePickerFile(fileId) {
@@ -1106,7 +1109,7 @@
         poster_url: pickerCurrentTorrent.poster_url || ""
       };
     }
-    renderFilePicker();
+    renderFilePicker(fileId);
   }
 
   function selectAllTorrentFiles() {
@@ -1173,12 +1176,13 @@
   }
 
   function backToTorrentPicker() {
+    var previousHash = pickerCurrentTorrent ? pickerCurrentTorrent.hash : selectedTorrentHash;
     if (pickerLoadTimeout) { window.clearTimeout(pickerLoadTimeout); pickerLoadTimeout = null; }
     torrentFileRequestId++;
     pickerCurrentTorrent = null;
     selectedTorrentHash = "";
     pickerMode = "torrents";
-    renderTorrentPicker();
+    renderTorrentPicker(previousHash);
   }
 
   function closeModal() {
