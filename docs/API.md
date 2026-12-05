@@ -10,6 +10,8 @@
 - GET /api/torrents/{hash} — полные сведения о раздаче (служебный endpoint).
 - GET /api/torrents/{hash}/files?offset=0&limit=25 — постраничный список видеофайлов; возвращает total, offset, limit и files.
 
+Для получения списка файлов TorrCatalog сначала читает статус через POST /torrents (action=get). Если TorrServer вернул сохранённую раздачу без file_stats, сервер дополнительно вызывает GET /stream?link={hash}&stat. Этот endpoint дожидается получения метаданных торрента и возвращает file_stats. Файловые индексы TorrServer начинаются с 1.
+
 ## Коллекции
 
 - GET /api/collections — все коллекции с элементами.
@@ -27,7 +29,7 @@
 - DELETE /api/items/{id} — удалить связь из каталога, не удаляя торрент из TorrServer.
 - PUT /api/items/{id}/progress — сохранить position_seconds, duration_seconds и watched.
 
-Индекс файла TorrServer начинается с 1. Сервер проверяет, что указанный индекс присутствует в file_stats раздачи.
+Индекс файла TorrServer начинается с 1. Сервер проверяет индекс по file_stats; при необходимости TorrServer сначала загружает метаданные раздачи через /stream?stat.
 
 ## Воспроизведение
 
