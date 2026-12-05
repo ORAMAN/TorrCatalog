@@ -649,14 +649,27 @@ async def media_proxy(torrent_hash: str, file_index: int, request: Request):
 
     # The proxy only serves media that the user explicitly placed in a collection.
     with closing(connect_db()) as conn:
-        exists = conn.execute(
-            "SELECT id FROM items WHERE torrent_hash = ? AND file_index = ? LIMIT 1",
+        item = conn.execute(
+            "SELECT file_path FROM items WHERE torrent_hash = ? AND file_index = ? LIMIT 1",
             (torrent_hash.lower(), file_index),
         ).fetchone()
-    if exists is None:
+    if item is None:
         raise HTTPException(status_code=404, detail="Media item is not in the catalog")
 
-    url = f"{TORRSERVER_URL}/play/{quote(torrent_hash, safe='')}/{file_index}"
+    # Use the same playback URL as Lampa and TorrServer's own clients:
+    # /stream/<filename>?link=<hash>&index=<id>&play.
+    # Unlike /play/{hash}/{id}, /stream can create/restore the torrent session
+    # when it is only present in TorrServer's saved database.
+    file_path = str(item["file_path"] or "")
+    file_name = file_path.replace("\\\\", "/").rsplit("/", 1)[-1]
+    stream_path = "/stream/" + quote(file_name, safe="") if file_name else "/stream"
+    url = TORRSERVER_URL + stream_path
+    params = {
+        "link": torrent_hash.lower(),
+        "index": str(file_index),
+        "play": "",
+    }
+
     forwarded = {}
     for name in ("range", "if-range", "if-modified-since", "if-none-match", "user-agent"):
         value = request.headers.get(name)
@@ -664,7 +677,18 @@ async def media_proxy(torrent_hash: str, file_index: int, request: Request):
             forwarded[name] = value
 
     try:
-        outbound = request.app.state.http.build_request("GET", url, headers=forwarded, auth=torrserver_auth())
+        # Torrent startup can take longer than the normal 30-second API read
+        # timeout. Keep a connection timeout, but do not abort while TorrServer
+        # is waiting for peers or the first requested bytes.
+        stream_timeout = httpx.Timeout(connect=8.0, read=None, write=30.0, pool=8.0)
+        outbound = request.app.state.http.build_request(
+            "GET",
+            url,
+            params=params,
+            headers=forwarded,
+            auth=torrserver_auth(),
+            timeout=stream_timeout,
+        )
         upstream = await request.app.state.http.send(outbound, stream=True)
     except httpx.RequestError as exc:
         raise HTTPException(status_code=502, detail=f"Cannot open TorrServer stream: {exc}")
